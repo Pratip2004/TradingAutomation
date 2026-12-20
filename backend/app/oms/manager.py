@@ -76,7 +76,9 @@ class OrderManager:
 
     # ---------- commands ----------
 
-    async def submit(self, intent: OrderIntent) -> ManagedOrder:
+    async def submit(
+        self, intent: OrderIntent, *, on_created: Callable[[ManagedOrder], None] | None = None
+    ) -> ManagedOrder:
         if intent.mode != self._adapter.mode:
             raise OmsError(f"{intent.mode} intent sent to a {self._adapter.mode} OMS")
         iid = internal_order_id()
@@ -91,6 +93,8 @@ class OrderManager:
             updated_at=now,
         )
         await self.store.add(order)
+        if on_created is not None:
+            on_created(order)
         decision = await self.risk.check(intent)
         if not decision.ok:
             order.status, order.reason = OrderStatus.REJECTED, f"risk: {decision.reason}"
@@ -111,9 +115,16 @@ class OrderManager:
             algo_id=self.algo_ids.get(c.exchange),
         )
         await self.ops.acquire()
-        log.info("oms.place", order_id=iid, deployment_id=intent.deployment_id,
-                 security_id=c.security_id, side=intent.side, qty=intent.qty,
-                 order_type=intent.order_type, purpose=intent.purpose)  # fmt: skip
+        log.info(
+            "oms.place",
+            order_id=iid,
+            deployment_id=intent.deployment_id,
+            security_id=c.security_id,
+            side=intent.side,
+            qty=intent.qty,
+            order_type=intent.order_type,
+            purpose=intent.purpose,
+        )
         try:
             ack = await self._adapter.place_order(req)
         except BrokerRejection as e:
@@ -177,10 +188,18 @@ class OrderManager:
         if new_fill:
             assert ev.fill_price is not None
             await self.store.add_fill(
-                Fill(o.internal_id, o.intent.deployment_id, o.intent.leg_id,
-                     o.intent.contract.security_id, o.intent.side, ev.fill_qty, ev.fill_price,
-                     ev.ts, ev.trade_id)
-            )  # fmt: skip
+                Fill(
+                    o.internal_id,
+                    o.intent.deployment_id,
+                    o.intent.leg_id,
+                    o.intent.contract.security_id,
+                    o.intent.side,
+                    ev.fill_qty,
+                    ev.fill_price,
+                    ev.ts,
+                    ev.trade_id,
+                )
+            )
             o.filled_qty, o.avg_price = ev.filled_qty, ev.avg_price
         if can_transition(o.status, ev.status):
             o.status = ev.status
@@ -190,8 +209,13 @@ class OrderManager:
         o.needs_reconcile = False
         o.updated_at = ev.ts
         o.events.append((ev.ts, ev.status))
-        log.info("oms.event", order_id=o.internal_id, broker_order_id=ev.broker_order_id,
-                 status=o.status, filled=o.filled_qty)  # fmt: skip
+        log.info(
+            "oms.event",
+            order_id=o.internal_id,
+            broker_order_id=ev.broker_order_id,
+            status=o.status,
+            filled=o.filled_qty,
+        )
         await self._changed(o, ev)
 
     # ---------- reads for the reconciler ----------

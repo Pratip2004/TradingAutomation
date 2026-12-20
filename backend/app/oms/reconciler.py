@@ -75,21 +75,33 @@ class Reconciler:
                 ):
                     o.status, o.needs_reconcile = OrderStatus.UNKNOWN, True
                     await self.oms.store.update(o)
-                    report.issues.append(Issue(IssueKind.MISSING_AT_BROKER,
-                                               f"{o.internal_id} not in the broker's order book",
-                                               o.intent.contract.security_id, o.internal_id,
-                                               (o.intent.deployment_id,)))  # fmt: skip
+                    report.issues.append(
+                        Issue(
+                            IssueKind.MISSING_AT_BROKER,
+                            f"{o.internal_id} not in the broker's order book",
+                            o.intent.contract.security_id,
+                            o.internal_id,
+                            (o.intent.deployment_id,),
+                        )
+                    )
                 continue
             if b.status != o.status and (
                 can_transition(o.status, b.status) or b.filled_qty > o.filled_qty
             ):
                 fill_qty = b.filled_qty - o.filled_qty
                 await self.oms.on_broker_event(
-                    OrderEvent(b.broker_order_id, b.status, now, filled_qty=b.filled_qty,
-                               avg_price=b.avg_price, fill_qty=max(fill_qty, 0),
-                               fill_price=b.avg_price if fill_qty > 0 else None,
-                               limit_price=b.limit_price, remarks=b.remarks)
-                )  # fmt: skip
+                    OrderEvent(
+                        b.broker_order_id,
+                        b.status,
+                        now,
+                        filled_qty=b.filled_qty,
+                        avg_price=b.avg_price,
+                        fill_qty=max(fill_qty, 0),
+                        fill_price=b.avg_price if fill_qty > 0 else None,
+                        limit_price=b.limit_price,
+                        remarks=b.remarks,
+                    )
+                )
                 report.updated.append(o.internal_id)
 
         for b in book:
