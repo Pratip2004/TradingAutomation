@@ -34,6 +34,17 @@ NSE_OPEN, NSE_CLOSE = time(9, 15), time(15, 30)
 MCX_OPEN = time(9, 0)
 MCX_CLOSE_WINTER, MCX_CLOSE_US_DST = time(23, 55), time(23, 30)
 
+# Broker intraday auto-square-off cutoffs (CLAUDE.md §6.10). Our square-off must happen before
+# these.
+NSE_INTRADAY_CUTOFF = time(15, 20)
+NSE_STOCK_FNO_EXPIRY_CUTOFF = time(14, 15)  # stock derivatives on their expiry day
+MCX_INTRADAY_CUTOFF, MCX_INTRADAY_CUTOFF_US_DST, MCX_INTRADAY_CUTOFF_NO_EVENING = (
+    time(23, 45),
+    time(23, 20),
+    time(16, 50),
+)
+SQUARE_OFF_BUFFER = timedelta(minutes=10)
+
 
 def group_of(seg: FeedSegment) -> str:
     return "MCX" if seg is FeedSegment.MCX else "NSE"
@@ -76,3 +87,26 @@ class MarketCalendar:
         local = require_aware(at).astimezone(IST)
         s = self.session(seg, local.date())
         return s is not None and s[0] <= local < s[1]
+
+    def intraday_cutoff(
+        self, seg: FeedSegment, d: date, *, stock_fno_expiry: bool = False
+    ) -> datetime:
+        """The broker's intraday auto-square-off time for `seg` on `d`.
+
+        `stock_fno_expiry`: the position holds a stock (not index) derivative expiring on `d`."""
+        if seg is FeedSegment.MCX:
+            if d in self._mcx_no_evening:
+                return ist_combine(d, MCX_INTRADAY_CUTOFF_NO_EVENING)
+            cut = MCX_INTRADAY_CUTOFF_US_DST if us_dst_active(d) else MCX_INTRADAY_CUTOFF
+            return ist_combine(d, cut)
+        if stock_fno_expiry:
+            return ist_combine(d, NSE_STOCK_FNO_EXPIRY_CUTOFF)
+        return ist_combine(d, NSE_INTRADAY_CUTOFF)
+
+    def square_off_at(
+        self, seg: FeedSegment, d: date, requested: time, *, stock_fno_expiry: bool = False
+    ) -> datetime:
+        """The strategy's square-off time, pulled in to `SQUARE_OFF_BUFFER` before the broker
+        cutoff."""
+        cutoff = self.intraday_cutoff(seg, d, stock_fno_expiry=stock_fno_expiry)
+        return min(ist_combine(d, requested), cutoff - SQUARE_OFF_BUFFER)
