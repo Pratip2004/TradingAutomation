@@ -46,8 +46,8 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_allowed_chat_ids: str = ""
 
-    backtest_engine_url: str = "http://localhost:8100"
-    backtest_engine_health_path: str = "/health"
+    backtest_engine_url: str = "http://localhost:8000"
+    backtest_engine_health_path: str = "/"
 
     mcp_api_key: SecretStr = SecretStr("")
 

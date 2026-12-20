@@ -310,80 +310,42 @@ Holidays come from a maintained exchange-holiday table (seeded yearly; editable 
 
 ## 7. Strategy specification (JSON), built by the UI, run by the engine
 
-Design goal: one JSON document fully describes a strategy, is versioned and immutable once deployed (edits create a new version), and maps cleanly onto the backtesting engine's model (§3). Draft shape below; **refine it after reading the engine**.
+**Decided 2026-12-20 (after reading the engine, see `docs/backtest-engine-notes.md`):** IndAlgo's spec **is the
+backtesting engine's `StrategySpec` v1** (same field names and semantics), plus IndAlgo-only extensions. The
+translator to the engine is then mostly a copy that strips the extensions. One JSON document fully describes a
+strategy. It's versioned in the DB (`strategy_versions`) and immutable once deployed; edits create a new version.
 
-```jsonc
-{
-  "id": "stg_01J...", "version": 3, "name": "NIFTY 920 Short Straddle",
-  "description": "...", "tags": ["options", "intraday", "selling"],
-  "style": "intraday",                    // intraday | positional
-  "underlying": {
-    "symbol": "NIFTY", "exchange": "NSE", "segment": "INDEX",
-    "price_source": "spot"                // spot | futures
-  },
-  "timeframe": "5minute",                 // base bar for conditions
-  "schedule": {
-    "days": ["MON","TUE","WED","THU","FRI"],
-    "expiry_filter": "any",               // any | expiry_day_only | non_expiry
-    "entry_window": {"start": "09:20", "end": "14:30"},
-    "square_off_time": "15:10"            // intraday only; capped by broker cutoff
-  },
-  "entry": {
-    "logic": "ALL",                       // ALL | ANY, nested groups allowed
-    "conditions": [
-      {"type": "time", "at": "09:20"},
-      {"type": "indicator", "lhs": {"ind": "ema", "params": {"length": 20}, "tf": "5minute"},
-       "op": "crosses_above", "rhs": {"ind": "ema", "params": {"length": 50}, "tf": "5minute"}},
-      {"type": "price_action", "pattern": "orb_breakout", "params": {"range_minutes": 15, "side": "up"}},
-      {"type": "group", "logic": "ANY", "conditions": [ ... ]}
-    ]
-  },
-  "instruments": {                        // one of: option_legs | future | commodity_future | equity
-    "kind": "option_legs",
-    "legs": [
-      {"id": "L1", "side": "SELL", "option_type": "CE",
-       "expiry": "current_week",
-       "strike": {"mode": "atm_offset", "offset": 0},   // atm_offset | premium_near | delta_near | fixed
-       "lots": 1,
-       "sl": {"type": "pct", "value": 25},               // pct | points | premium | none
-       "target": {"type": "none"},
-       "trail": {"type": "pct", "trigger": 10, "step": 5},
-       "on_sl": "reenter_same"}                          // none | reenter_same | reenter_new_strike | exit_all
-    ],
-    "hedge_first": true
-  },
-  "exit": {
-    "conditions": [ /* same grammar as entry, optional */ ],
-    "mtm": {"sl": {"type": "amount", "value": 3000}, "target": {"type": "amount", "value": 5000},
-            "trail": {"lock_at": 2000, "lock_profit": 1000, "step": 500}},
-    "time_exit": "15:10"
-  },
-  "reentry": {"max": 2, "cooldown_minutes": 5},
-  "sizing": {"mode": "fixed_lots", "lots": 1},          // fixed_lots | risk_pct | capital_pct
-  "order_execution": {
-    "entry_order": "LIMIT_CHASE",                       // MARKET | LIMIT | LIMIT_CHASE
-    "chase": {"ticks": 2, "max_modifications": 5, "then": "MARKET"},
-    "exit_execution": "engine"                          // engine | broker_gtt
-  },
-  "product": "INTRADAY"                                 // INTRADAY | MARGIN | CNC
-}
-```
+**Engine core (verbatim names):** `name`, `description`, `underlying`, `timeframe` (`1m 3m 5m 10m 15m 30m 60m 1d 1w`),
+`lots`, `lot_size` (null = instruments master), `schedule {weekdays, dte, entry{type time|signal, time, times,
+prev_day, signal, bullish, bearish, filter, window_start, last_entry, next_day_time}, max_trades_per_day,
+reentry_after_stop}`, `position {legs | bullish/bearish, bearish_mirror}`, leg `{id, action buy|sell, instrument
+CE|PE|FUT, strike{by atm_offset|points|pct_otm|premium|delta, value}, expiry{by weekly|monthly, n, skip_expiry_day,
+min_days}, lots, exits{target, stop}}`, `exits {evaluation{mode intrabar|close, every}, pnl_basis gross|net,
+combined{target, stop, trailing{activate, trail}}, per_leg{target, stop, on_stop}, dte_overrides, square_off,
+spot_move_points, exit_signal, exit_bullish, exit_bearish, exit_on_opposite_signal, underlying_stop}`, `risk
+{max_loss_per_day}`, `costs`, `holding {mode intraday|swing, ...}`. Levels: `{unit pct|rupees|points, value}`.
+Conditions: `Rule {left, op, right}` / `Group {all | any, min}`. Operands: `{ind, params, field, tf, shift, mul, add}`.
 
-**Condition vocabulary for v1**
-- `time`: at, between, after N minutes from open, day of week, expiry day.
-- `indicator`: EMA, SMA, WMA, VWAP, RSI, MACD (line/signal/hist), Supertrend, Bollinger Bands, ATR, ADX/DI, Stochastic, CCI, OBV, Pivot (classic/camarilla), previous day OHLC, IV/IV-rank (from chain), PCR (from chain), OI change.
-  - Operators: `>`, `<`, `>=`, `<=`, `crosses_above`, `crosses_below`, `between`, `rising_for N`, `falling_for N`.
-  - Operands: indicator, price field (open/high/low/close/ltp), constant, or `indicator × k`. Multi-timeframe is allowed per operand.
-- `price_action`: ORB breakout/breakdown, PDH/PDL break, PDH/PDL sweep + reclaim (SFP), inside bar, engulfing, marubozu, doji, hammer/shooting star, gap up/down %, N-bar high/low break, W/M double bottom/top (parameterised swing detection, confirmed swings only, **no look-ahead**).
-- `position` (exit only): leg P&L, MTM, time in trade.
+**IndAlgo extensions:**
+- `exchange` NSE|BSE|MCX (default NSE) and `price_source` spot|futures (ATM reference; MCX must use futures).
+  `underlying` is any symbol in the instruments master (NIFTY, BANKNIFTY, RELIANCE, GOLDM…).
+- leg `trail {activate, trail}` (per-leg trailing SL) and leg `reentry {mode same_strike|new_strike, max}`.
+- `execution {entry_order MARKET|LIMIT|LIMIT_CHASE, exit_order, chase{ticks, max_modifications, then MARKET|CANCEL},
+  exit_execution engine|broker_gtt, product INTRADAY|MARGIN, hedge_first}`.
+- `sizing {mode fixed_lots|risk_pct|capital_pct, ...}` (only fixed_lots until Phase 4), `tags`.
 
-**Instrument kinds**
-- `option_legs`: 1–4 legs (straddle, strangle, iron condor, spreads, single buy). Per-leg + combined MTM rules.
-- `future`: index/stock futures, direction from conditions (LONG/SHORT/BOTH), SL/target in points/%/ATR multiple; rollover rule for positional (N days before expiry).
-- `commodity_future`: MCX (e.g. GOLDM, GOLDPETAL, CRUDEOIL), same as `future` plus MCX sessions/cutoffs; product `MARGIN` or `INTRADAY`.
-- `equity`: kept in the schema for completeness; UI support can wait until after v1.
+**Backtestability:** a spec can be sent to the engine only if underlying ∈ {NIFTY, SENSEX} on NSE/BSE with
+price_source spot, and it uses no IndAlgo-only behaviour (leg trail/reentry). Otherwise the UI disables
+Backtest with the specific reasons (`translator.backtestability()`). Execution/sizing fields are dropped.
 
-Indicators must be computed identically in live and in backtest-translation terms. Write golden tests that compare our indicator outputs against a reference (TA-Lib or a known dataset) to 1e-6.
+**Scope decisions:** Phase 3 runs **intraday only** (`holding.mode = swing` is rejected at compile time until a
+later phase). Conditions in Phase 3 are the engine's built-ins + its 44 extended indicators, with **identical
+maths**, golden-tested against values generated by running the engine in its own process. §7's price-action
+patterns (SFP, inside bar, engulfing, doji, hammer, W/M) and chain conditions (IV, IV-rank, PCR, OI change)
+come in a later phase as IndAlgo-only (non-backtestable) indicators.
+
+**Templates:** NIFTY 09:20 short straddle, EMA-crossover NIFTY futures, MCX GOLDM trend, plus the engine's
+templates where they fit.
 
 ---
 
@@ -496,8 +458,8 @@ ADMIN_PASSWORD_HASH=
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_ALLOWED_CHAT_IDS=
 
-BACKTEST_ENGINE_URL=http://localhost:8100
-BACKTEST_ENGINE_HEALTH_PATH=/health        # confirm from the engine repo
+BACKTEST_ENGINE_URL=http://localhost:8000   # engine's default port (its repo must not be changed)
+BACKTEST_ENGINE_HEALTH_PATH=/                # engine: GET / → {message, breeze_connected}
 
 MCP_API_KEY=
 
@@ -635,7 +597,7 @@ Move to a cloud VM with static IP (secondary IP slot), systemd/Compose restart p
 # backend
 cd backend && uv sync
 uv run alembic upgrade head
-uv run uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.main:app --reload --port 8001   # 8000 = backtesting engine
 uv run python -m app.worker
 uv run indalgo token status
 uv run pytest -q && uv run ruff check . && uv run mypy app
@@ -653,7 +615,7 @@ docker compose up -d postgres redis
 ## 18. Open items to confirm with the user (ask before the phase that needs them)
 
 - [ ] Real risk numbers: daily loss limit, per-trade risk %, max lots, capital per deployment (Phase 4/5).
-- [ ] Backtesting engine's health path, submit API and strategy format (Phase 3/7: read the repo first).
+- [x] Backtesting engine's health path, submit API and strategy format: see docs/backtest-engine-notes.md (2026-12-20).
 - [ ] Static IP currently whitelisted (local) and the planned prod host (Phase 8/9).
 - [ ] Telegram bot token and chat ID (Phase 6).
 - [ ] Which instruments to enable first for live (suggest: NIFTY options + GOLDM).

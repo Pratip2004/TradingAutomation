@@ -61,6 +61,7 @@ ignore = ["S101", "RUF001", "RUF002", "RUF003"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "S311", "S107", "PT011", "PT018", "E501", "SLF001"]
 "alembic/**" = ["E501"]
+"app/indicators/catalog.py" = ["E501"]  # generated from the engine catalogue
 
 [tool.mypy]
 python_version = "3.12"

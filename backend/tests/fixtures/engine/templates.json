@@ -1,0 +1,867 @@
+[
+ {
+  "id": "long-straddle",
+  "category": "Volatility",
+  "name": "ATM straddle (buy)",
+  "description": "Buy the ATM call and put; profit from a big move either way. Target as % of premium, exit by square-off.",
+  "spec": {
+   "name": "ATM straddle (buy)",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:30",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "ce",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "pe",
+      "action": "buy",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "evaluation": {
+     "mode": "intrabar"
+    },
+    "pnl_basis": "gross",
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 50
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "short-straddle",
+  "category": "Premium selling",
+  "name": "ATM straddle (sell)",
+  "description": "Sell the ATM call and put to collect premium. Target = % of premium kept, combined stop-loss.",
+  "spec": {
+   "name": "ATM straddle (sell)",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:20",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "ce",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "pe",
+      "action": "sell",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "evaluation": {
+     "mode": "intrabar"
+    },
+    "pnl_basis": "gross",
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 50
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 30
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "short-straddle-leg-sl",
+  "category": "Premium selling",
+  "name": "09:20 straddle, per-leg stop",
+  "description": "Sell ATM CE + PE at 09:20, 25% stop on each leg; the other leg keeps running to the square-off.",
+  "spec": {
+   "name": "09:20 straddle, 25% per-leg stop",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:20",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "ce",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "pe",
+      "action": "sell",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "evaluation": {
+     "mode": "intrabar"
+    },
+    "pnl_basis": "gross",
+    "per_leg": {
+     "stop": {
+      "unit": "pct",
+      "value": 25
+     },
+     "on_stop": "keep_others"
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "short-strangle",
+  "category": "Premium selling",
+  "name": "Short strangle",
+  "description": "Sell an OTM call and put about 2% away from spot, with a combined stop-loss.",
+  "spec": {
+   "name": "Short strangle (2% OTM)",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:20",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "ce",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "pct_otm",
+       "value": 2
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "pe",
+      "action": "sell",
+      "instrument": "PE",
+      "strike": {
+       "by": "pct_otm",
+       "value": 2
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 60
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 50
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "iron-condor",
+  "category": "Premium selling",
+  "name": "Iron condor",
+  "description": "Sell \u00b14-strike OTM options, buy \u00b18-strike wings. Capped risk on both sides.",
+  "spec": {
+   "name": "Iron condor",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:20",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "sell_ce",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 4
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "buy_ce",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 8
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "sell_pe",
+      "action": "sell",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": -4
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "buy_pe",
+      "action": "buy",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": -8
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 50
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 100
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "iron-fly",
+  "category": "Premium selling",
+  "name": "Iron fly",
+  "description": "Sell the ATM straddle and buy wings 4 strikes away.",
+  "spec": {
+   "name": "Iron fly",
+   "underlying": "NIFTY",
+   "timeframe": "1m",
+   "schedule": {
+    "entry": {
+     "type": "time",
+     "time": "09:20",
+     "prev_day": false
+    }
+   },
+   "position": {
+    "legs": [
+     {
+      "id": "sell_ce",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "sell_pe",
+      "action": "sell",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "buy_ce",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 4
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "buy_pe",
+      "action": "buy",
+      "instrument": "PE",
+      "strike": {
+       "by": "atm_offset",
+       "value": -4
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ]
+   },
+   "exits": {
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 30
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 40
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "ema-butterfly",
+  "category": "Directional",
+  "name": "EMA crossover butterfly",
+  "description": "EMA 9/21 crossover on 5m: call butterfly when bullish, put butterfly when bearish. Exits at candle closes on net P&L.",
+  "spec": {
+   "name": "EMA 9/21 crossover butterfly",
+   "underlying": "NIFTY",
+   "timeframe": "5m",
+   "schedule": {
+    "entry": {
+     "type": "signal",
+     "last_entry": "15:00",
+     "bullish": {
+      "left": {
+       "ind": "ema",
+       "params": {
+        "period": 9
+       }
+      },
+      "op": "crosses_above",
+      "right": {
+       "ind": "ema",
+       "params": {
+        "period": 21
+       }
+      }
+     },
+     "bearish": {
+      "left": {
+       "ind": "ema",
+       "params": {
+        "period": 9
+       }
+      },
+      "op": "crosses_below",
+      "right": {
+       "ind": "ema",
+       "params": {
+        "period": 21
+       }
+      }
+     }
+    },
+    "max_trades_per_day": 50
+   },
+   "position": {
+    "bullish": [
+     {
+      "id": "body_lo",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "points",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0,
+       "skip_expiry_day": true
+      },
+      "lots": 1
+     },
+     {
+      "id": "body",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "points",
+       "value": 200
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0,
+       "skip_expiry_day": true
+      },
+      "lots": 2
+     },
+     {
+      "id": "wing",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "points",
+       "value": 400
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0,
+       "skip_expiry_day": true
+      },
+      "lots": 1
+     }
+    ],
+    "bearish_mirror": true
+   },
+   "exits": {
+    "evaluation": {
+     "mode": "close",
+     "every": "5m"
+    },
+    "pnl_basis": "net",
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 50
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 30
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "orb-breakout",
+  "category": "Directional",
+  "name": "Opening range breakout",
+  "description": "Buy the ATM call when spot closes above the 09:15\u201309:30 high, the ATM put below the low.",
+  "spec": {
+   "name": "ORB breakout (09:15\u201309:30)",
+   "underlying": "NIFTY",
+   "timeframe": "5m",
+   "schedule": {
+    "entry": {
+     "type": "signal",
+     "window_start": "09:30",
+     "last_entry": "13:30",
+     "bullish": {
+      "left": {
+       "ind": "price",
+       "field": "close"
+      },
+      "op": "crosses_above",
+      "right": {
+       "ind": "orb",
+       "field": "high"
+      }
+     },
+     "bearish": {
+      "left": {
+       "ind": "price",
+       "field": "close"
+      },
+      "op": "crosses_below",
+      "right": {
+       "ind": "orb",
+       "field": "low"
+      }
+     }
+    },
+    "max_trades_per_day": 1
+   },
+   "position": {
+    "bullish": [
+     {
+      "id": "atm",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ],
+    "bearish_mirror": true
+   },
+   "exits": {
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 40
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 25
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "supertrend-spread",
+  "category": "Directional",
+  "name": "Supertrend vertical spread",
+  "description": "Bull call spread when 15m Supertrend turns up, bear put spread when it turns down; exit on the opposite signal.",
+  "spec": {
+   "name": "Supertrend vertical spread",
+   "underlying": "NIFTY",
+   "timeframe": "15m",
+   "schedule": {
+    "entry": {
+     "type": "signal",
+     "window_start": "09:30",
+     "last_entry": "14:00",
+     "bullish": {
+      "left": {
+       "ind": "supertrend",
+       "field": "direction",
+       "params": {
+        "period": 10,
+        "multiplier": 3
+       }
+      },
+      "op": "crosses_above",
+      "right": {
+       "ind": "value",
+       "params": {
+        "value": 0
+       }
+      }
+     },
+     "bearish": {
+      "left": {
+       "ind": "supertrend",
+       "field": "direction",
+       "params": {
+        "period": 10,
+        "multiplier": 3
+       }
+      },
+      "op": "crosses_below",
+      "right": {
+       "ind": "value",
+       "params": {
+        "value": 0
+       }
+      }
+     }
+    },
+    "max_trades_per_day": 2
+   },
+   "position": {
+    "bullish": [
+     {
+      "id": "long",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     },
+     {
+      "id": "short",
+      "action": "sell",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 4
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ],
+    "bearish_mirror": true
+   },
+   "exits": {
+    "exit_on_opposite_signal": true,
+    "combined": {
+     "target": {
+      "unit": "pct",
+      "value": 80
+     },
+     "stop": {
+      "unit": "pct",
+      "value": 50
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ },
+ {
+  "id": "rsi-reversal",
+  "category": "Directional",
+  "name": "RSI reversal (long option)",
+  "description": "Buy the ATM call when 15m RSI crosses up through 30, the put when it crosses down through 70. Trailing stop.",
+  "spec": {
+   "name": "RSI reversal",
+   "underlying": "NIFTY",
+   "timeframe": "15m",
+   "schedule": {
+    "entry": {
+     "type": "signal",
+     "window_start": "09:45",
+     "last_entry": "14:00",
+     "bullish": {
+      "left": {
+       "ind": "rsi",
+       "params": {
+        "period": 14
+       }
+      },
+      "op": "crosses_above",
+      "right": {
+       "ind": "value",
+       "params": {
+        "value": 30
+       }
+      }
+     },
+     "bearish": {
+      "left": {
+       "ind": "rsi",
+       "params": {
+        "period": 14
+       }
+      },
+      "op": "crosses_below",
+      "right": {
+       "ind": "value",
+       "params": {
+        "value": 70
+       }
+      }
+     }
+    },
+    "max_trades_per_day": 2
+   },
+   "position": {
+    "bullish": [
+     {
+      "id": "atm",
+      "action": "buy",
+      "instrument": "CE",
+      "strike": {
+       "by": "atm_offset",
+       "value": 0
+      },
+      "expiry": {
+       "by": "weekly",
+       "n": 0
+      },
+      "lots": 1
+     }
+    ],
+    "bearish_mirror": true
+   },
+   "exits": {
+    "combined": {
+     "stop": {
+      "unit": "pct",
+      "value": 30
+     },
+     "trailing": {
+      "activate": {
+       "unit": "pct",
+       "value": 30
+      },
+      "trail": {
+       "unit": "pct",
+       "value": 15
+      }
+     }
+    },
+    "square_off": "15:15"
+   },
+   "costs": {
+    "brokerage_per_order": 20,
+    "slippage_points": 0.5,
+    "taxes": true
+   }
+  }
+ }
+]
