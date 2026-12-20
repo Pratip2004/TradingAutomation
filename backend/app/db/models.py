@@ -205,3 +205,31 @@ class FillRecord(Base):
     price: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
     ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     trade_id: Mapped[str | None] = mapped_column(String(64))
+
+
+# ---------------------------------------------------------------- phase 4: risk
+
+
+class RiskLimitRecord(Base):
+    """Editable risk limits (§8): scope `account` (deployment overrides live on the deployment)."""
+
+    __tablename__ = "risk_limits"
+
+    scope: Mapped[str] = mapped_column(String(40), primary_key=True)
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class KillEventRecord(Base):
+    """Append-only kill-switch log; the latest event per scope is the current state."""
+
+    __tablename__ = "kill_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    scope: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    policy: Mapped[str | None] = mapped_column(String(32))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

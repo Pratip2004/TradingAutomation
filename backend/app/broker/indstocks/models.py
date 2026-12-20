@@ -398,7 +398,7 @@ class MarginCharges(_Model):
 class MarginResult(_Model):
     total_margin: OptMoney = None
     span_margin: OptMoney = None
-    ha: OptMoney = None
+    ha: bool | None = None  # a boolean in practice (verified 2026-12-20), not a number
     hedge_benefit: OptMoney = None
     exposure_margin: OptMoney = None
     available_balance: OptMoney = None

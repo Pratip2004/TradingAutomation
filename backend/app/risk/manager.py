@@ -12,15 +12,17 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 
 from app.core.calendar import MarketCalendar
 from app.core.clock import Clock
 from app.core.logging import get_logger
 from app.instruments.ids import ScripRef
 from app.oms.models import OrderIntent
+from app.risk.kill import KillState
 
 log = get_logger(__name__)
+
+__all__ = ["KillState", "RiskDecision", "RiskManager"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,22 +37,6 @@ class RiskDecision:
     @classmethod
     def reject(cls, reason: str) -> RiskDecision:
         return cls(False, reason)
-
-
-@dataclass
-class KillState:
-    """Kill switch state. Persistence (survives restarts until reset) arrives in Phase 4."""
-
-    active: bool = False
-    reason: str | None = None
-    since: datetime | None = None
-
-    def trigger(self, reason: str, at: datetime) -> None:
-        if not self.active:
-            self.active, self.reason, self.since = True, reason, at
-
-    def reset(self) -> None:
-        self.active, self.reason, self.since = False, None, None
 
 
 class RiskManager:
@@ -90,8 +76,9 @@ class RiskManager:
         c = i.contract
         new_risk = not i.purpose.reduces_risk
         # 1. kill switch, pause, session, feed
-        if new_risk and self.kill.active:
-            return RiskDecision.reject(f"kill switch active ({self.kill.reason})")
+        killed = self.kill.blocks(i.deployment_id) if new_risk else None
+        if killed is not None:
+            return RiskDecision.reject(f"kill switch active ({killed.scope}: {killed.reason})")
         if new_risk and self.is_paused(i.deployment_id):
             return RiskDecision.reject("deployment is paused")
         if not self.calendar.is_open(c.feed_segment, self.clock.now()):

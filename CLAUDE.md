@@ -614,7 +614,7 @@ docker compose up -d postgres redis
 
 ## 18. Open items to confirm with the user (ask before the phase that needs them)
 
-- [ ] Real risk numbers: daily loss limit, per-trade risk %, max lots, capital per deployment (Phase 4/5).
+- [x] Real risk numbers (2026-12-20): account daily loss ₹5,000; per deployment ₹3,000 with ₹2L capital; max 2 lots per order; max 8 open positions; kill policy `square_off_all`. These are defaults in `app/risk/limits.py`, editable in the DB/UI and clamped to the env hard caps.
 - [x] Backtesting engine's health path, submit API and strategy format: see docs/backtest-engine-notes.md (2026-12-20).
 - [ ] Static IP currently whitelisted (local) and the planned prod host (Phase 8/9).
 - [ ] Telegram bot token and chat ID (Phase 6).
