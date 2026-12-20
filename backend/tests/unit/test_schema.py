@@ -179,6 +179,7 @@ def test_structural_errors() -> None:
             "re-entry needs",
         ),
         ({"sizing": {"mode": "risk_pct"}}, "needs risk_pct"),
+        ({"sizing": {"mode": "risk_pct", "risk_pct": 1}, "exits": {}}, "needs a stop"),
     ],
 )
 def test_semantic_errors(over: dict[str, Any], needle: str) -> None:
@@ -196,7 +197,7 @@ def test_warnings() -> None:
 def test_runtime_support() -> None:
     assert runtime_support(spec(holding={"mode": "swing"}))
     assert runtime_support(spec(execution={"exit_execution": "broker_gtt"}))
-    assert runtime_support(spec(sizing={"mode": "capital_pct", "capital_pct": 10}))
+    assert not runtime_support(spec(sizing={"mode": "capital_pct", "capital_pct": 10}))
     regime = {
         "left": {"ind": "regime"},
         "op": "==",

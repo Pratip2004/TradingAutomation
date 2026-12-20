@@ -450,14 +450,36 @@ def validate_spec(spec: StrategySpec) -> tuple[list[str], list[str]]:
             errors.append(f"Leg {leg.id}: re-entry needs a per-leg stop (or trail) to trigger it.")
         if leg.trail and leg.trail.activate.unit != leg.trail.trail.unit:
             warnings.append(f"Leg {leg.id}: trail activate and trail use different units.")
-    if spec.sizing.mode == "risk_pct" and spec.sizing.risk_pct is None:
-        errors.append("Sizing 'risk_pct' needs risk_pct.")
+    if spec.sizing.mode == "risk_pct":
+        if spec.sizing.risk_pct is None:
+            errors.append("Sizing 'risk_pct' needs risk_pct.")
+        errors.extend(_risk_sizing_errors(spec))
     if spec.sizing.mode == "capital_pct" and spec.sizing.capital_pct is None:
         errors.append("Sizing 'capital_pct' needs capital_pct.")
     c = spec.execution.chase
     if c.max_modifications >= 25:
         errors.append("The broker allows at most 25 modifications per order.")
     return errors, warnings
+
+
+def _risk_sizing_errors(spec: StrategySpec) -> list[str]:
+    """risk_pct sizes against the stop: it needs one that scales with size (pct or points)."""
+    x = spec.exits
+    stops = [c.stop for c in (x.combined, *x.dte_overrides.values()) if c.stop is not None]
+    if stops:
+        if any(s.unit == "rupees" for s in stops):
+            return ["Sizing 'risk_pct' can't size against a ₹ combined stop: use pct or points."]
+        return []
+    out: list[str] = []
+    for leg in all_legs(spec):
+        ex = leg.exits or x.per_leg
+        if ex is None or ex.stop is None:
+            out.append(
+                f"Sizing 'risk_pct' needs a stop: leg {leg.id} has none (and no combined stop)."
+            )
+        elif ex.stop.unit == "rupees":
+            out.append(f"Sizing 'risk_pct': leg {leg.id}'s ₹ stop doesn't scale with size.")
+    return out
 
 
 def runtime_support(spec: StrategySpec) -> list[str]:
@@ -469,8 +491,6 @@ def runtime_support(spec: StrategySpec) -> list[str]:
         out.append("Previous-day entries (held overnight) aren't supported yet (intraday only).")
     if spec.execution.exit_execution == "broker_gtt":
         out.append("Broker GTT exits aren't supported yet; use exit_execution 'engine'.")
-    if spec.sizing.mode != "fixed_lots":
-        out.append(f"Sizing '{spec.sizing.mode}' arrives with the risk manager (Phase 4).")
     seen: set[str] = set()
     for cond in iter_conditions(spec):
         for op in iter_operands(cond):

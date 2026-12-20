@@ -133,6 +133,69 @@ status before deciding that leg.
 Phase 3 gate: ruff ✔ · mypy --strict ✔ · pytest 573 passed.
 
 **Carried forward**
-- Phase 4: order-value caps must use the contract multiplier.
+- Phase 4: order-value caps must use the contract multiplier (done in Phase 4).
 - Expired-contract replays need the expired-contracts endpoints.
 - Phase 8: the live-cancel race during `recover()` (see above).
+
+## Phase 4: Risk manager & kill switch, 2026-12-21
+
+**Built**
+- **Limits:** `risk/limits.py` holds the account limits (the user's numbers, §18) and the
+  per-deployment overrides, which can only tighten. Everything is clamped to the env hard caps,
+  stored in `risk_limits`.
+- **Pre-trade checks** (`risk/manager.py`), every §6.6 rule in order:
+  - kill switch, pause, market session, stale feed;
+  - daily loss for the account and the deployment (live MTM from the P&L ledger);
+  - lots per order and freeze quantity;
+  - open positions and open orders (account and per deployment);
+  - margin;
+  - order-value caps (₹1 cr NSE/BSE, ₹3.5 cr MCX, contract multiplier applied);
+  - tick size and price band.
+
+  Exits and kills skip the new-risk rules.
+- **Margin:** multi-leg entries are approved as one hedge-aware basket before the first order:
+  - live uses `/margin` against `/funds`;
+  - paper blocks margin against virtual funds;
+  - a covered short is capped at strike width × qty.
+- **Sizing** (`risk/sizing.py`):
+  - `fixed_lots`;
+  - `risk_pct`: capital × min(pct, the per-trade ceiling) ÷ the ₹ at the stop per strategy lot;
+  - `capital_pct`: budget ÷ the basket margin per strategy lot.
+
+  Results are capped by lots per order, and 0 lots means no entry. `risk_pct` needs a stop that
+  scales with size (pct or points), checked at compile time.
+- **Kill switch** (`risk/kill.py`, `risk/killswitch.py`):
+  - persistent kill events, account or deployment scope;
+  - policies `square_off_all`, `flatten_strategy_only` and `cancel_open_orders`;
+  - orphan flattening, shorts first;
+  - triggers: manual, the daily-loss watch, consecutive broker rejections and token failure;
+  - manual reset; un-halting is manual and only allowed when flat.
+- **Square-off ladder:** failing exits are retried with backoff until flat and are never abandoned.
+- **Paper replay:** `--risk` and `--daily-loss` run a day with the limits and the daily-loss kill.
+
+**Acceptance: simulated daily-loss breaches kill and flatten in paper**
+
+| Day | Template | Without risk | With `--risk` (₹3,000 per deployment) |
+|---|---|---|---|
+| 12-17 | NIFTY EMA 9/21 futures | 4 trades, −₹8,165.80 | killed 11:25, flat, HALTED, −₹3,776.18 |
+| 12-17 | GOLDM Supertrend | 2 trades, −₹8,207.08 | killed 19:51, flat, HALTED, −₹3,316.86 |
+| 12-17 | EMA, restart at 13:00 | | same result, reconcile clean, stays HALTED |
+| 12-18 | NIFTY straddle | ₹4,200.44 | ₹4,200.44 (no breach, unchanged) |
+
+The loss lands a little past the limit. The check runs on net P&L including charges, so an entry's
+own charges can trip it, and the exit fills at market after the breach.
+
+Unit tests cover every rule, each policy and trigger, persistence, sizing, the ladder backoff, and a
+synthetic paper day (a rally against a short straddle → kill → flat).
+
+Phase 4 gate: ruff ✔ · mypy --strict ✔ · pytest 615 passed.
+
+**Known gaps / carried forward**
+- No circuit-limit price check: contracts don't carry the day's circuit bands yet. Add it once
+  quotes or instruments expose them.
+- `kill_include_manual` isn't supported. It needs broker-side flattening of non-IA positions
+  (Phase 8, live).
+- The live worker must call `KillSwitch.watch()` on every tick or heartbeat, subscribe
+  `KillSwitch.on_order` to the OMS, and call `on_token_failure` from the TokenManager. The worker
+  assembly comes with the Phase 5/6 control surfaces.
+- Phase 8: the live-cancel race during `recover()`.

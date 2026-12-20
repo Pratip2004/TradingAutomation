@@ -70,3 +70,30 @@ uv run indalgo paper replay 2026-12-18 --spec-file my_strategy.json --lots 2 --v
 - Tick model: each 1-minute candle is walked O → L/H → H/L → C over 45 s, with 8 tick-aligned prices
   interpolated per leg. All instruments update together in each step, in a fixed order, so results
   are deterministic.
+- `--risk` applies the account risk limits (§18 defaults, clamped to the env hard caps): lot caps,
+  open-order/position caps, sizing modes and the daily-loss kill. `--daily-loss 2000` sets both the
+  account and deployment limit (and implies `--risk`). A kill is printed as `KILL <scope> at …`.
+
+## Kill switch (Phase 4)
+
+A kill blocks new entries for its scope (the account, or one deployment) until it is **manually
+reset**. The kill state is persisted (`kill_events`) and survives restarts.
+
+- **Triggers:** manual (UI / Telegram / MCP / CLI, wired in Phases 5–6); daily loss (account
+  ₹5,000, deployment ₹3,000 by default, realised + unrealised − charges, checked continuously);
+  `max_consecutive_rejections` (3) broker rejections in a row (our own risk-gate refusals don't
+  count); token failure while positions are open.
+- **Policies** (`risk_limits.kill_policy`):
+  - `square_off_all` (default): cancel working entry orders, halt the runtimes (each flattens its
+    legs with KILL orders, short legs bought back before hedges are sold), then flatten any of our
+    positions no runtime owns.
+  - `flatten_strategy_only`: a deployment-scope kill flattens only that deployment.
+  - `cancel_open_orders`: cancel entries and pause the runtimes. Positions stay open with their
+    stops managed. Flatten them yourself.
+- Working exit orders are never cancelled. Manual positions (no `IA:` tag) are never touched.
+  `kill_include_manual` isn't supported until Phase 8.
+- **Square-off ladder:** if exit orders fail, the runtime retries 3 times at once, then goes HALTED
+  and keeps retrying with backoff (10 s, 20 s, 40 s, then every 60 s) until flat. It never gives up.
+  Watch for `runtime.exit_failing` in the logs. The broker's own cutoff square-off is the last resort.
+- **After a reset:** halted runtimes stay HALTED. Un-halt each one explicitly once it is flat
+  (`StrategyRuntime.unhalt()`, which the UI exposes in Phase 5). A runtime with open legs refuses.

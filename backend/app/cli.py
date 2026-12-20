@@ -509,15 +509,27 @@ def paper_replay(
     refresh: Annotated[bool, typer.Option(help="Re-download candles even if stored")] = False,
     slippage_ticks: Annotated[int, typer.Option(help="MARKET fill slippage")] = 1,
     verbose: Annotated[bool, typer.Option(help="Log every order and state transition")] = False,
+    risk: Annotated[
+        bool, typer.Option(help="Apply the risk limits (daily-loss kill, lot caps, sizing)")
+    ] = False,
+    daily_loss: Annotated[
+        float | None,
+        typer.Option(help="With --risk: daily loss limit in ₹ (account and deployment)"),
+    ] = None,
 ) -> None:
     """Replay a recorded session through the paper stack (runtime → OMS → risk → PaperBroker).
     Uses stored 1-minute candles, backfilling from REST historical (read-only) when missing."""
     from app.broker.paper.fill_model import FillConfig
+    from app.risk.limits import HardCaps, RiskLimits, clamp
     from app.strategy.paper_replay import CandleSource, PaperReplay
 
     d = _parse_day(day)
     spec = _load_spec(template, spec_file, lots)
     rs = time.fromisoformat(restart_at) if restart_at else None
+    limits: RiskLimits | None = None
+    if risk or daily_loss is not None:
+        loss = {"account_daily_loss": daily_loss, "deployment_daily_loss": daily_loss}
+        limits = RiskLimits.model_validate({k: v for k, v in loss.items() if v is not None})
 
     async def go(c: Container) -> None:
         store = CandleStore(c.settings.data_dir)
@@ -528,6 +540,8 @@ def paper_replay(
             contracts=PostgresInstrumentRepository(c.sessions),
             candles=candles,
             fill=FillConfig(slippage_ticks=slippage_ticks),
+            hard_max_lots_per_order=c.settings.hard_max_lots_per_order,
+            limits=clamp(limits, HardCaps.from_settings(c.settings))[0] if limits else None,
         )
         res = await replay.run(restart_at=rs)
         _print_replay(res)
@@ -578,6 +592,11 @@ def _print_replay(res: Any) -> None:
         total_cost += cost
     if not res.trades:
         typer.echo("no trades")
+    for k in res.kills:
+        if k.active:
+            typer.secho(
+                f"KILL {k.scope} at {_hms(k.at)} ({k.source}): {k.reason}", fg=typer.colors.RED
+            )
     open_pos = {k: v for k, v in res.net_positions.items() if v}
     typer.echo(
         f"\nday: trades={len(res.trades)} orders={len(res.orders)} gross={format_inr(total_gross)} "

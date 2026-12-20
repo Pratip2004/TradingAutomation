@@ -36,6 +36,8 @@ from app.portfolio.pnl import PnLLedger
 from app.risk.kill import KillState
 from app.risk.limits import DeploymentLimits, RiskLimits, deployment_limits
 from app.risk.margin import BasketMargin, FundsSource, MarginSource, PaperFunds, basket_margin
+from app.risk.sizing import SizingInputs, SizingResult, size_lots
+from app.strategy.schema import StrategySpec
 
 log = get_logger(__name__)
 
@@ -332,6 +334,50 @@ class RiskManager:
             for i, need in zip(intents, bm.per_leg, strict=True):
                 self.funds.block(dep, i.contract.security_id, need)
         return BasketApproval(True, bid, margin=bm, available=have)
+
+    async def size_entry(
+        self,
+        spec: StrategySpec,
+        deployment_id: str,
+        unit_basket: Sequence[OrderIntent],
+        *,
+        risk_per_lot: Decimal | None,
+        max_leg_lots: int,
+    ) -> SizingResult:
+        """Strategy lots for an entry (rule 3); `unit_basket` is the entry at one strategy lot."""
+        if spec.sizing.mode == "fixed_lots":
+            return SizingResult(spec.lots)
+        limits = self.limits or RiskLimits()
+        dl = deployment_limits(limits, self.overrides_for(deployment_id))
+        margin_per_lot: Decimal | None = None
+        if spec.sizing.mode == "capital_pct" and self.margin is not None and unit_basket:
+            try:
+                margin_per_lot = (await basket_margin(unit_basket, self.margin)).required
+            except Exception as e:
+                return SizingResult(0, f"capital_pct sizing: margin check failed: {e}")
+        res = size_lots(
+            spec,
+            SizingInputs(
+                capital=dl.capital,
+                risk_per_lot=risk_per_lot,
+                margin_per_lot=margin_per_lot,
+                max_leg_lots=max_leg_lots,
+                max_lots_per_order=self.hard_max_lots
+                if self.limits is None
+                else min(dl.max_lots_per_order, self.hard_max_lots),
+                risk_pct_ceiling=limits.per_trade_risk_pct,
+            ),
+        )
+        log.info(
+            "risk.sizing",
+            deployment_id=deployment_id,
+            mode=spec.sizing.mode,
+            lots=res.lots,
+            risk_per_lot=str(risk_per_lot) if risk_per_lot is not None else None,
+            margin_per_lot=str(margin_per_lot) if margin_per_lot is not None else None,
+            reason=res.reason,
+        )
+        return res
 
     def release_basket(self, basket_id: str | None) -> None:
         """Drop an approval whose remaining legs won't be placed (failed / aborted entry), and

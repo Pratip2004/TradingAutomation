@@ -36,6 +36,10 @@ from app.oms.models import ManagedOrder
 from app.oms.reconciler import Reconciler, ReconcileReport
 from app.oms.recovery import restore_paper_book
 from app.oms.store import InMemoryOrderStore
+from app.portfolio.pnl import PnLLedger
+from app.risk.kill import InMemoryKillStore, KillEvent
+from app.risk.killswitch import KillSwitch
+from app.risk.limits import RiskLimits
 from app.risk.manager import KillState, RiskManager
 from app.strategy.compiler import CompiledStrategy, compile_spec
 from app.strategy.replay import ReplayHarness
@@ -132,6 +136,7 @@ class ReplayResult:
     restart: tuple[list[str], ReconcileReport] | None = None
     warmup_minutes: int = 0
     notes: list[str] = field(default_factory=list)
+    kills: list[KillEvent] = field(default_factory=list)
 
 
 def _refs(
@@ -174,7 +179,10 @@ class PaperReplay:
         fill: FillConfig | None = None,
         deployment_id: str = "dep_replay",
         hard_max_lots_per_order: int = 10,
+        limits: RiskLimits | None = None,
     ) -> None:
+        """`limits`: run with the account risk limits — daily loss is watched every minute and a
+        breach kills (and flattens) like the worker would; None = strategy logic only."""
         self.spec = spec
         self.day = day
         self.contracts = contracts
@@ -183,6 +191,8 @@ class PaperReplay:
         self.fill = fill or FillConfig()
         self.dep = deployment_id
         self.max_lots = hard_max_lots_per_order
+        self.limits = limits
+        self.kill_store = InMemoryKillStore()
         self.compiled = compile_spec(spec)
         self.clock = FixedClock(ist_combine(day, time(9, 0)))
         self.quotes = QuoteBook()
@@ -217,15 +227,22 @@ class PaperReplay:
             self.calendar,
             fills=FillModel(self.fill),
         )
+        ledger = PnLLedger(self.day) if self.limits is not None else None
         risk = RiskManager(
             clock=self.clock,
             calendar=self.calendar,
             kill=self.kill,
             hard_max_lots_per_order=self.max_lots,
+            limits=self.limits,
+            ledger=ledger,
+            quotes=self.quotes if ledger is not None else None,
+            open_orders=self.store.non_terminal if ledger is not None else None,
         )
         self.oms = OrderManager(
             self.broker, self.store, risk, clock=self.clock, ops_bucket=_Bucket.make()
         )
+        if ledger is not None:
+            self.oms.subscribe(ledger.on_order)
         universe = self.universe
 
         async def universe_for() -> ContractUniverse:
@@ -254,6 +271,27 @@ class PaperReplay:
             )
         else:
             self.harness.runtime, self.harness.broker = self.rt, self.broker
+        self.ledger = ledger
+        self.switch: KillSwitch | None = None
+        if ledger is not None and self.limits is not None:
+            limits = self.limits
+            self.switch = KillSwitch(
+                state=self.kill,
+                store=self.kill_store,
+                oms=self.oms,
+                ledger=lambda: ledger,
+                runtimes=lambda: {self.dep: self.rt},
+                limits=lambda: limits,
+                clock=self.clock,
+                mode=Mode.PAPER,
+            )
+            self.oms.subscribe(self.switch.on_order)
+            switch = self.switch
+
+            async def watch(_now: datetime) -> None:
+                await switch.watch()
+
+            self.harness.after_minute = watch
 
     async def run(self, *, restart_at: time | None = None) -> ReplayResult:
         await self._prepare()
@@ -280,6 +318,7 @@ class PaperReplay:
             net_positions=positions,
             restart=restart,
             warmup_minutes=len(self.history0),
+            kills=list(self.kill_store.log),
         )
 
     async def _restart(self, at: datetime) -> tuple[list[str], ReconcileReport]:
@@ -291,6 +330,8 @@ class PaperReplay:
         history = pd.concat([self.history0, today], ignore_index=True)
         self._boot(state, history)
         await restore_paper_book(self.broker, self.store, at)
+        if self.ledger is not None:
+            await self.ledger.load(self.store)
         report = await Reconciler(self.oms, clock=self.clock).run()
         await self.rt.start_day(self.day)
         notes = await self.rt.recover()

@@ -229,3 +229,46 @@ async def test_exit_ladder_retries_with_backoff_until_flat() -> None:
     ]
     # 10 minutes of ticks would be hundreds of attempts; the ladder backs off to one a minute
     assert 2 * 4 <= len(rejected) <= 2 * 20
+
+
+# ---------- acceptance: a daily-loss breach in paper kills and flattens ----------
+
+
+async def test_paper_daily_loss_breach_kills_and_flattens() -> None:
+    def rally(i: int) -> float:  # a strong rally from 10:30: the short straddle bleeds
+        return 24010 + (0 if i < 75 else (i - 75) * 3.0)
+
+    spec = rt._spec(
+        "nifty_920_short_straddle",
+        exits__per_leg=None,
+        exits__combined__stop=None,
+        exits__combined__target=None,
+    )
+    env = rt.Env(spec, rt.spot_path(rally))
+    ledger = PnLLedger(rt.DAY)
+    env.oms.subscribe(ledger.on_order)
+    env.risk.limits = RiskLimits()  # ₹3,000 per deployment, ₹5,000 account
+    env.risk.ledger, env.risk.quotes = ledger, env.quotes
+    ks = KillSwitch(
+        state=env.kill,
+        store=InMemoryKillStore(),
+        oms=env.oms,
+        ledger=lambda: ledger,
+        runtimes=lambda: {env.rt.id: env.rt},
+        limits=RiskLimits,
+        clock=env.clock,
+        mode=rt.Mode.PAPER,
+    )
+
+    async def watch(_now: datetime) -> None:
+        await ks.watch()
+
+    env.harness.after_minute = watch
+    await env.run()
+    (t,) = env.trades
+    assert t.exit_reason == "kill" and env.rt.state.phase is Phase.HALTED
+    assert env.kill.blocks(env.rt.id) is not None
+    assert [p.net_qty for p in await env.broker.positions()] == [0, 0]
+    # the loss stopped near the limit instead of running to the 15:10 square-off
+    assert D(-4000) < t.net < D(-3000)
+    assert t.exit_at.astimezone(IST).time() < time(15, 0)

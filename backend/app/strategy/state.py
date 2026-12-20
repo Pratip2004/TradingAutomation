@@ -74,6 +74,7 @@ class LegState(_S):
 
 class TradeState(_S):
     n: int  # trade number of the day (1-based)
+    lots: int = 0  # strategy lots this trade was sized at (0: older state → spec.lots)
     direction: str | None = None  # bullish | bearish | None
     dte: int = 0
     signal_at: datetime

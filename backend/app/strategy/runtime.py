@@ -25,7 +25,7 @@ IndAlgo additions: leg trailing stop, leg re-entry, order execution policy (LegB
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Protocol
@@ -42,7 +42,13 @@ from app.core.logging import get_logger
 from app.indicators.compute import DAILY_TFS, TF_MINUTES, resample
 from app.instruments.contracts import Contract, ContractKind, ContractUniverse
 from app.instruments.ids import ScripRef
-from app.instruments.resolver import ChainFetcher, ExpiryResolver, ResolveError, resolve_legs
+from app.instruments.resolver import (
+    ChainFetcher,
+    ExpiryResolver,
+    ResolvedLeg,
+    ResolveError,
+    resolve_legs,
+)
 from app.oms.manager import OmsError, OrderManager
 from app.oms.models import ManagedOrder, OrderIntent, OrderPurpose
 from app.strategy.compiler import CompiledStrategy
@@ -550,10 +556,11 @@ class StrategyRuntime:
             log.warning("runtime.no_reference_price", deployment_id=self.id)
             return
         universe = self._universe or await self.d.universe_for()
+        sized = self.spec.sizing.mode != "fixed_lots"
         try:
             resolved = await resolve_legs(
                 legs_for(self.spec, direction),
-                strategy_lots=self.spec.lots,
+                strategy_lots=1 if sized else self.spec.lots,
                 universe=universe,
                 ref_price=q.ltp,
                 now=t,
@@ -564,6 +571,14 @@ class StrategyRuntime:
         except ResolveError as e:
             log.warning("runtime.resolve_failed", deployment_id=self.id, reason=str(e))
             return
+        lots = self.spec.lots
+        if sized:
+            await self.d.subscribe([r.contract.ref for r in resolved])  # sizing prices the legs
+            n = await self._size(resolved)
+            if n is None:
+                return
+            lots = n
+            resolved = [replace(r, lots=r.lots * n, qty=r.qty * n) for r in resolved]
         spec_legs = {lg.id: lg for lg in all_legs(self.spec)}
         legs = [
             LegState(
@@ -588,6 +603,7 @@ class StrategyRuntime:
         ]
         s.trade = TradeState(
             n=s.trades_today + 1,
+            lots=lots,
             direction=direction,
             dte=s.dte or 0,
             signal_at=t,
@@ -600,6 +616,74 @@ class StrategyRuntime:
         await self.d.subscribe([_ref_of(lg) for lg in legs])
         await self._start_batch("entry", legs, OrderPurpose.ENTRY, t)
 
+    async def _size(self, resolved: list[ResolvedLeg]) -> int | None:
+        """Strategy lots for this entry (risk_pct / capital_pct sizing); None: no entry."""
+        unit = [
+            OrderIntent(
+                deployment_id=self.id,
+                leg_id=r.leg_id,
+                contract=r.contract,
+                side=Side.BUY if r.action == "buy" else Side.SELL,
+                qty=r.qty,
+                order_type=OrderType.MARKET,
+                product=Product(self.spec.execution.product),
+                mode=self.mode,
+                purpose=OrderPurpose.ENTRY,
+            )
+            for r in resolved
+        ]
+        res = await self.d.oms.risk.size_entry(
+            self.spec,
+            self.id,
+            unit,
+            risk_per_lot=self._risk_per_lot(resolved),
+            max_leg_lots=max(r.lots for r in resolved),
+        )
+        if not res.ok:
+            log.warning("runtime.sizing_refused", deployment_id=self.id, reason=res.reason)
+            return None
+        return res.lots
+
+    def _risk_per_lot(self, resolved: list[ResolvedLeg]) -> Decimal | None:
+        """₹ lost at the stop for one strategy lot, priced at LTP; None when there is no stop
+        that scales with size (or a leg has no quote yet)."""
+        x = self.spec.exits
+        combined = x.dte_overrides.get(self.state.dte or 0, x.combined)
+
+        def ltp(c: Contract) -> Decimal | None:
+            q = self.d.quotes.quote(c.ref)
+            return q.ltp if q is not None else None
+
+        if combined.stop is not None:
+            v = Decimal(str(combined.stop.value))
+            if combined.stop.unit == "points":
+                c = resolved[0].contract
+                return v * c.lot_size * c.multiplier
+            if combined.stop.unit != "pct":
+                return None
+            premium = Decimal(0)
+            for r in resolved:
+                p = ltp(r.contract)
+                if p is None:
+                    return None
+                premium += (1 if r.action == "buy" else -1) * r.qty * p * r.contract.multiplier
+            return v / 100 * abs(premium)
+        spec_legs = {lg.id: lg for lg in all_legs(self.spec)}
+        total = Decimal(0)
+        for r in resolved:
+            sl = spec_legs.get(r.leg_id)
+            ex = (sl.exits if sl else None) or x.per_leg
+            if ex is None or ex.stop is None or ex.stop.unit == "rupees":
+                return None
+            v = Decimal(str(ex.stop.value))
+            if ex.stop.unit == "pct":
+                p = ltp(r.contract)
+                if p is None:
+                    return None
+                v = v / 100 * p
+            total += v * r.qty * r.contract.multiplier
+        return total
+
     @staticmethod
     def _leg_reentries(leg: Leg | None) -> int:
         return leg.reentry.max if leg is not None and leg.reentry is not None else 0
@@ -611,7 +695,8 @@ class StrategyRuntime:
             (lg.side * lg.qty * (lg.entry_price or Decimal(0)) * lg.multiplier for lg in t.legs),
             Decimal(0),
         )
-        unit = t.legs[0].lot_size * self.spec.lots * t.legs[0].multiplier  # ₹ per point
+        lots = t.lots or self.spec.lots
+        unit = t.legs[0].lot_size * lots * t.legs[0].multiplier  # ₹ per point
         set_trade_levels(self.spec, t, unit)
         self._underlying_levels(t)
         s.trades_today += 1
@@ -1100,7 +1185,7 @@ class StrategyRuntime:
         try:
             (r,) = await resolve_legs(
                 [target],
-                strategy_lots=self.spec.lots,
+                strategy_lots=t.lots or self.spec.lots,
                 universe=self._universe,
                 ref_price=q.ltp,
                 now=self.d.clock.now(),
