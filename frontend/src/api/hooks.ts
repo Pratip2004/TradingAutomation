@@ -249,3 +249,15 @@ export const useUnderlyings = () =>
     queryFn: () => api<S["UnderlyingOut"][]>("/api/instruments/underlyings"),
     staleTime: 60 * 60_000,
   });
+
+export const useRiskPolicies = () =>
+  useQuery({ queryKey: ["risk-policies"], queryFn: () => api<string[]>("/api/risk/policies"), staleTime: Infinity });
+
+export function useRegenerateToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api<S["RegenerateOut"]>("/api/broker/token/regenerate", { method: "POST", body: { confirm: "REGENERATE" } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["broker-status"] }),
+  });
+}

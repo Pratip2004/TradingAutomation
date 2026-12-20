@@ -1,3 +1,200 @@
+import { App, Button, Descriptions, Input, Table, Tag, Typography } from "antd";
+import { useState } from "react";
+
+import type { S } from "@/api/client";
+import { useBrokerStatus, useMarketStatus, useMe, useRegenerateToken } from "@/api/hooks";
+import { ModeBadge } from "@/components/shared/ModeBadge";
+import { Mono } from "@/components/shared/Mono";
+import { PageTitle } from "@/components/shared/PageTitle";
+import { QueryBoundary } from "@/components/shared/QueryBoundary";
+import { SectionCard } from "@/components/shared/SectionCard";
+import { TypedConfirm } from "@/components/shared/TypedConfirm";
+import { formatDateTime, formatTime } from "@/lib/format";
+
+const { Text } = Typography;
+
+// ---------------------------------------------------------------- helpers
+
+function left(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  if (seconds <= 0) return "expired";
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+
+const Ok = ({ ok, yes, no }: { ok: boolean; yes: string; no: string }) => <Tag color={ok ? "green" : "red"}>{ok ? yes : no}</Tag>;
+
+// ---------------------------------------------------------------- sections
+
+function RegenerateToken() {
+  const [open, setOpen] = useState(false);
+  const regen = useRegenerateToken();
+  const status = useBrokerStatus();
+  const { message } = App.useApp();
+  return (
+    <>
+      <Button disabled={!status.data?.worker_up} onClick={() => setOpen(true)}>
+        Regenerate token
+      </Button>
+      <TypedConfirm
+        open={open}
+        title="Regenerate the INDstocks access token"
+        word="REGENERATE"
+        okText="Regenerate"
+        danger={false}
+        loading={regen.isPending}
+        onCancel={() => setOpen(false)}
+        onOk={() =>
+          regen.mutate(undefined, {
+            onSuccess: (r) => {
+              setOpen(false);
+              if (!r.started) message.info(r.reason ?? "A regeneration is already running");
+              else message.success(r.finished ? "New token generated" : "Generating… this can take up to 30 s");
+              setTimeout(() => void status.refetch(), r.finished ? 0 : 35_000);
+            },
+            onError: (e) => message.error(e.message),
+          })
+        }
+      >
+        <Text className="block">
+          Only one token is valid at a time: this invalidates the current one, including any token copied from the INDstocks
+          dashboard. It runs in the worker (at most once a minute; TOTP lockouts are guarded). The token is never shown.
+        </Text>
+      </TypedConfirm>
+    </>
+  );
+}
+
+function BrokerSection({ s }: { s: S["BrokerStatus"] }) {
+  const t = s.token;
+  return (
+    <SectionCard title="Broker connection" description="INDstocks API token and the trading worker. Tokens expire at 07:00 IST and regenerate at 07:05." extra={<RegenerateToken />}>
+      <Descriptions size="small" column={2} colon={false} styles={{ label: { color: "#71717A", width: 160 } }}>
+        <Descriptions.Item label="Token">{t ? <Ok ok={t.valid} yes="valid" no={t.has_token ? "expired" : "missing"} /> : <Text type="secondary">not available to the API</Text>}</Descriptions.Item>
+        <Descriptions.Item label="Time left">{left(t?.seconds_left)}</Descriptions.Item>
+        <Descriptions.Item label="Expires">{formatDateTime(t?.expires_at)}</Descriptions.Item>
+        <Descriptions.Item label="Generated">{formatDateTime(t?.generated_at)}</Descriptions.Item>
+        <Descriptions.Item label="Worker">
+          <Ok ok={s.worker_up} yes="running" no="down" />
+        </Descriptions.Item>
+        <Descriptions.Item label="Heartbeat">{s.worker_heartbeat ? formatTime(s.worker_heartbeat) : "—"}</Descriptions.Item>
+      </Descriptions>
+      {s.feed && (
+        <>
+          <Text className="block text-[13px] font-medium mt-4 mb-1">Price feed (last change)</Text>
+          <div className="flex flex-wrap gap-x-4 gap-y-1">
+            {Object.entries(s.feed)
+              .filter(([k]) => k !== "type")
+              .map(([k, v]) => (
+                <Text key={k} className="text-xs">
+                  <Text type="secondary" className="text-xs">
+                    {k}:
+                  </Text>{" "}
+                  {typeof v === "object" ? JSON.stringify(v) : String(v)}
+                </Text>
+              ))}
+          </div>
+        </>
+      )}
+    </SectionCard>
+  );
+}
+
+function TradingSection({ s, me }: { s: S["BrokerStatus"]; me?: S["Me"] }) {
+  return (
+    <SectionCard title="Trading mode & static IP" description="Live trading needs LIVE_TRADING_ENABLED=true in .env and a typed promotion per deployment (Phase 8).">
+      <Descriptions size="small" column={1} colon={false} styles={{ label: { color: "#71717A", width: 200 } }}>
+        <Descriptions.Item label="Mode">
+          <ModeBadge mode={s.live_trading_enabled ? "LIVE" : "PAPER"} />
+          <Text type="secondary" className="text-xs ml-2">
+            {s.live_trading_enabled ? "Live switch is ON in env; deployments still default to paper." : "Paper only: no order reaches the broker."}
+          </Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Whitelisted static IP">
+          {s.whitelisted_ip ? <Mono>{s.whitelisted_ip}</Mono> : <Text type="secondary">not set (WHITELISTED_STATIC_IP)</Text>}
+        </Descriptions.Item>
+        <Descriptions.Item label="IP check">
+          <Text type="secondary" className="text-xs">
+            Verifying the current public IP against the whitelist arrives with live enablement (Phase 8). Paper mode works from any IP.
+          </Text>
+        </Descriptions.Item>
+        <Descriptions.Item label="Signed in as">
+          {me ? (
+            <>
+              <Mono>{me.username}</Mono>
+              <Text type="secondary" className="text-xs ml-2">
+                env {me.app_env}
+              </Text>
+            </>
+          ) : (
+            "—"
+          )}
+        </Descriptions.Item>
+      </Descriptions>
+    </SectionCard>
+  );
+}
+
+function SessionsSection() {
+  const status = useMarketStatus();
+  return (
+    <SectionCard title="Market sessions" description="Today's sessions from the exchange calendar (MCX close follows US DST). Holiday editing arrives in a later phase.">
+      <Table<S["MarketStatus"]>
+        size="small"
+        rowKey="exchange"
+        pagination={false}
+        loading={status.isLoading}
+        dataSource={status.data ?? []}
+        columns={[
+          { title: "Exchange", dataIndex: "exchange", render: (v: string) => <Mono>{v}</Mono> },
+          { title: "Now", dataIndex: "label", render: (v: string, r) => <Tag color={r.state === "open" || r.state === "evening" ? "green" : r.state === "pre_open" ? "gold" : undefined}>{v}</Tag> },
+          { title: "Opens", dataIndex: "opens_at", render: (v: string | null) => (v ? formatTime(v) : "—") },
+          { title: "Closes", dataIndex: "closes_at", render: (v: string | null) => (v ? formatTime(v) : "—") },
+        ]}
+      />
+    </SectionCard>
+  );
+}
+
+function ComingSection({ title, description, fields, phase }: { title: string; description: string; fields: string[]; phase: string }) {
+  return (
+    <SectionCard title={title} description={description}>
+      <div className="grid grid-cols-2 gap-4">
+        {fields.map((f) => (
+          <div key={f}>
+            <Text type="secondary" className="text-xs block mb-1">
+              {f}
+            </Text>
+            <Input disabled placeholder={`Configured in ${phase}`} />
+          </div>
+        ))}
+      </div>
+    </SectionCard>
+  );
+}
+
+// ---------------------------------------------------------------- page
+
 export default function SettingsPage() {
-  return null;
+  const broker = useBrokerStatus();
+  const me = useMe();
+  return (
+    <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
+      <PageTitle title="Settings" subtitle="Connections and environment. Secrets live in .env and are never shown here." />
+      <QueryBoundary isLoading={broker.isLoading} error={broker.error} retry={() => broker.refetch()} rows={6}>
+        {broker.data && (
+          <>
+            <BrokerSection s={broker.data} />
+            <div className="mt-6">
+              <TradingSection s={broker.data} me={me.data} />
+            </div>
+          </>
+        )}
+      </QueryBoundary>
+      <SessionsSection />
+      <ComingSection title="Telegram" description="Alerts and commands (/status, /kill …) from allowed chat IDs only." fields={["Bot token", "Allowed chat IDs"]} phase="Phase 6" />
+      <ComingSection title="Backtest engine" description="Your separate backtesting server; the Backtest button is disabled while it's unreachable." fields={["Engine URL", "Health path"]} phase="Phase 7" />
+    </div>
+  );
 }

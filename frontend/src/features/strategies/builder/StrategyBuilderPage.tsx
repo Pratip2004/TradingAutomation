@@ -58,6 +58,7 @@ import {
   newRule,
   operandFor,
   setIn,
+  specFromChain,
   STEPS,
   stepForPath,
   switchKind,
@@ -456,7 +457,7 @@ function LegsTable({ path, title }: { path: Path; title?: string }) {
       {title && <Text className="text-[13px] font-medium block">{title}</Text>}
       <Table<LegSpec>
         size="small"
-        rowKey={(_, i) => String(i)}
+        rowKey={(l) => String(list.indexOf(l))}
         pagination={false}
         dataSource={list}
         locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No legs yet" /> }}
@@ -1309,14 +1310,21 @@ export default function StrategyBuilderPage() {
   const strategy = useStrategy(id);
   const version = useStrategyVersion(id, strategy.data?.latest_version);
   const templates = useTemplates();
+  const fromChain = useMemo(() => specFromChain(params), [params]);
   const blank = useMemo(blankSpec, []);
 
   const source: Spec | undefined = id
     ? version.data?.spec
     : template
       ? templates.data?.find((t) => t.id === template)?.spec
-      : blank;
-  const key = id ? `s:${id}:${version.data?.version}` : template ? `t:${template}` : "blank";
+      : (fromChain ?? blank);
+  const key = id
+    ? `s:${id}:${version.data?.version}`
+    : template
+      ? `t:${template}`
+      : fromChain
+        ? `c:${params.toString()}`
+        : "blank";
   // Normalise once (defaults filled in) so every control shows its real value.
   const normal = useQuery({
     queryKey: ["builder-normalise", key],

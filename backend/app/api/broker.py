@@ -6,9 +6,10 @@ import json
 from datetime import datetime
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 
+from app.api.deployments import command
 from app.api.deps import State, User
 from app.marketdata.tickbus import REDIS_FEED_STATUS_KEY
 
@@ -54,3 +55,21 @@ async def broker_status(st: State, _u: User) -> BrokerStatus:
         live_trading_enabled=st.settings.live_trading_enabled,
         whitelisted_ip=st.settings.whitelisted_static_ip or None,
     )
+
+
+class RegenerateIn(BaseModel):
+    confirm: str  # must be "REGENERATE": the new token invalidates every other one
+
+
+class RegenerateOut(BaseModel):
+    started: bool
+    finished: bool = False
+    reason: str | None = None
+
+
+@router.post("/token/regenerate")
+async def regenerate_token(body: RegenerateIn, st: State, _u: User) -> RegenerateOut:
+    """Ask the worker (the token's owner) to generate a fresh token; poll /status for the result."""
+    if body.confirm != "REGENERATE":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "type REGENERATE to confirm")
+    return RegenerateOut.model_validate(await command(st, "token.regenerate", {}))

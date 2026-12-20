@@ -628,6 +628,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/token/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Regenerate Token
+         * @description Ask the worker (the token's owner) to generate a fresh token; poll /status for the result.
+         */
+        post: operations["regenerate_token_api_broker_token_regenerate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -1161,6 +1181,23 @@ export interface components {
             path: string;
             /** Message */
             message: string;
+        };
+        /** RegenerateIn */
+        RegenerateIn: {
+            /** Confirm */
+            confirm: string;
+        };
+        /** RegenerateOut */
+        RegenerateOut: {
+            /** Started */
+            started: boolean;
+            /**
+             * Finished
+             * @default false
+             */
+            finished: boolean;
+            /** Reason */
+            reason?: string | null;
         };
         /** ResetIn */
         ResetIn: {
@@ -2456,6 +2493,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BrokerStatus"];
+                };
+            };
+        };
+    };
+    regenerate_token_api_broker_token_regenerate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegenerateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegenerateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

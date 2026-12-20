@@ -38,7 +38,7 @@ export function TypedConfirm({
         onCancel();
       }}
       afterClose={() => setTyped("")}
-      destroyOnClose
+      destroyOnHidden
     >
       <div className="space-y-3">
         {children}

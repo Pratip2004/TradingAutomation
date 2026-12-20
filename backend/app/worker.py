@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import signal
+from collections.abc import Awaitable, Callable
+from typing import Any
 
+from app.broker.indstocks.auth import TokenManager
 from app.config import get_settings
 from app.core.container import build_container
 from app.core.logging import configure_logging, get_logger
@@ -20,6 +23,35 @@ from app.scheduler.jobs import build_scheduler, job_instruments, job_token
 from app.trading.wiring import EngineRunner, build_engine
 
 log = get_logger(__name__)
+
+Handler = Callable[[dict[str, Any]], Awaitable[Any]]
+
+
+def token_regenerate_handler(tokens: TokenManager, quick_fail_s: float = 2.0) -> Handler:
+    """`token.regenerate`: forced generation in the background.
+
+    The command server is sequential, and a generation can wait ~30 s for a TOTP window; running
+    it as a task keeps kill commands flowing. Quick failures (cooldown, lockout) surface to the
+    caller; later ones are alerted by the TokenManager. Never returns the token.
+    """
+    running: list[asyncio.Task[Any]] = []
+
+    def _done(t: asyncio.Task[Any]) -> None:
+        if not t.cancelled() and t.exception() is not None:
+            log.warning("token.regenerate_failed", error=str(t.exception()))
+
+    async def handle(_a: dict[str, Any]) -> dict[str, Any]:
+        if running and not running[-1].done():
+            return {"started": False, "reason": "a regeneration is already running"}
+        task = asyncio.create_task(tokens.generate(force=True), name="token-regenerate")
+        task.add_done_callback(_done)
+        running[:] = [task]
+        done, _ = await asyncio.wait({task}, timeout=quick_fail_s)
+        if done and (exc := task.exception()) is not None:
+            raise exc
+        return {"started": True, "finished": bool(done)}
+
+    return handle
 
 
 async def run() -> None:
@@ -49,7 +81,12 @@ async def run() -> None:
         watch = parse_watchlist(settings.feed_watchlist)
         if watch:
             await md.watch("watchlist", watch, FeedMode.FULL)
-        runner = EngineRunner(build_engine(c, md, md.clock, md.calendar), md, c.redis)
+        runner = EngineRunner(
+            build_engine(c, md, md.clock, md.calendar),
+            md,
+            c.redis,
+            extra={"token.regenerate": token_regenerate_handler(c.tokens)},
+        )
         engine_task = asyncio.create_task(runner.run(), name="engine")
         log.info("worker_ready", watchlist=[r.ws for r in watch])
         done, _ = await asyncio.wait(

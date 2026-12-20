@@ -163,11 +163,13 @@ async def worker(redis: Redis) -> AsyncIterator[list[tuple[str, dict[str, Any]]]
             calls.append((name, args))
             if name == "kill":
                 return {"scope": args["scope"], "activated": True}
+            if name == "token.regenerate":
+                return {"started": True, "finished": False}
             return {"ok": True}
 
         return run
 
-    names = ["deployment.start", "deployment.pause", "deployment.stop", "kill", "kill.reset",
+    names = ["token.regenerate", "deployment.start", "deployment.pause", "deployment.stop", "kill", "kill.reset",
              "limits.reload"]  # fmt: skip
     srv = CommandServer(redis, {n: handler(n) for n in names})
     await redis.set(HEARTBEAT_KEY, "now", ex=60)
@@ -287,3 +289,15 @@ def test_stream_requires_login_and_relays(state: ApiState, sync_redis: redis_syn
             first, second = ws.receive_json(), ws.receive_json()
     assert first == {"event": "tick", "data": {"instrument": "NFO:51011"}}
     assert second == {"event": "snapshot", "data": {"day": "2026-12-21"}}
+
+
+async def test_token_regenerate(api: httpx.AsyncClient, worker: list[Any]) -> None:
+    await login(api)
+    url = "/api/broker/token/regenerate"
+    assert (await api.post(url, json={"confirm": "yes"})).status_code == 400
+    r = await api.post(url, json={"confirm": "REGENERATE"})
+    assert r.status_code == 200 and r.json()["started"] is True
+    assert worker[-1] == ("token.regenerate", {})
+    st = (await api.get("/api/broker/status")).json()
+    assert "token" in st and "whitelisted_ip" in st
+    assert st["token"] is None or "token" not in st["token"]  # the token itself is never served

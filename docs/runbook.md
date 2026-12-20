@@ -118,3 +118,25 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
   and the worker comes up killed.
 - `/api/state` is the worker's live snapshot (P&L, positions, deployments, kill). The UI gets the same
   snapshot about once a second on `/ws/stream`.
+
+### Dashboard (web)
+
+```bash
+cd frontend
+pnpm install
+pnpm dev                          # http://127.0.0.1:5173, proxies /api and /ws to 127.0.0.1:8001
+pnpm gen:api                      # after backend API changes: regenerates src/api/schema.d.ts
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+```
+
+- Requires Node 20 (Vitest 3 and jsdom 26 are pinned to it).
+- **Build a strategy:** Strategies → New (blank or a template), or Option chain → click LTPs → Open in
+  builder. Every change is validated on the server; problems show on their step. Saving an existing
+  strategy creates a new version. Deployments run a frozen version.
+- **Token regeneration** (Settings): runs in the worker and needs the typed confirmation
+  `REGENERATE`. It **invalidates every other token**, including one copied from the INDstocks
+  dashboard. It's limited to once a minute, and if it doesn't complete within 2 s it continues in
+  the background: watch the token status.
+- **Risk** page: limits are clamped to the env hard caps. Kill all needs `KILL`; resetting a scope needs
+  `RESET`. Halted deployments stay halted after a reset until you un-halt each one (only allowed when
+  flat).

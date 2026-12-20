@@ -145,3 +145,49 @@ export const operandFor = (ind: string): Operand =>
 
 /** "09:20" sanity for time inputs. */
 export const isHHMM = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+
+// ---------------------------------------------------------------- option chain → builder
+
+export type ChainLeg = {
+  action: "buy" | "sell";
+  instrument: "CE" | "PE";
+  offset: number; // strikes from ATM
+  expiry: "weekly" | "monthly";
+  n: number;
+};
+
+export const encodeChainLeg = (l: ChainLeg) => [l.action, l.instrument, l.offset, l.expiry, l.n].join(",");
+
+export function decodeChainLeg(s: string): ChainLeg | null {
+  const [action, instrument, offset, expiry, n] = s.split(",");
+  if ((action !== "buy" && action !== "sell") || (instrument !== "CE" && instrument !== "PE")) return null;
+  if (expiry !== "weekly" && expiry !== "monthly") return null;
+  const o = Number(offset);
+  const k = Number(n);
+  if (!Number.isInteger(o) || !Number.isInteger(k) || k < 0 || k > 3) return null;
+  return { action, instrument, offset: o, expiry, n: k };
+}
+
+/** `/strategies/new?underlying=NIFTY&exchange=NSE&leg=sell,CE,2,weekly,0&leg=…` → a starting spec. */
+export function specFromChain(params: URLSearchParams): Spec | null {
+  const legs = params.getAll("leg").map(decodeChainLeg).filter((l): l is ChainLeg => l !== null);
+  const underlying = params.get("underlying");
+  if (!underlying || !legs.length) return null;
+  const exchange = params.get("exchange") ?? "NSE";
+  const out: LegSpec[] = [];
+  for (const l of legs) {
+    const leg = newLeg(out, l.instrument);
+    leg.action = l.action;
+    leg.strike = { by: "atm_offset", value: l.offset };
+    leg.expiry = { by: l.expiry, n: l.n };
+    out.push(leg);
+  }
+  return {
+    ...blankSpec(),
+    name: `${underlying.toUpperCase()} ${out.length}-leg options`,
+    underlying: underlying.toUpperCase(),
+    exchange,
+    price_source: exchange === "MCX" ? "futures" : "spot",
+    position: { legs: out },
+  };
+}

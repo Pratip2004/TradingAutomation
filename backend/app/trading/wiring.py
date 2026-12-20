@@ -94,8 +94,15 @@ def build_engine(
 class EngineRunner:
     """Serialises everything that touches the engine and owns the pump tasks."""
 
-    def __init__(self, engine: TradingEngine, md: MarketDataService, redis: Any) -> None:
+    def __init__(
+        self,
+        engine: TradingEngine,
+        md: MarketDataService,
+        redis: Any,
+        extra: dict[str, Callable[[dict[str, Any]], Awaitable[Any]]] | None = None,
+    ) -> None:
         self.engine = engine
+        self.extra = dict(extra or {})
         self.md = md
         self.lock = asyncio.Lock()
         self.bars: asyncio.Queue[Bar] = asyncio.Queue(10_000)
@@ -143,6 +150,7 @@ class EngineRunner:
             ),
             "limits.reload": wrap(limits),
             "state": wrap(state),
+            **self.extra,  # non-engine commands (token…); they must return quickly
         }
 
     async def _ticks(self) -> None:

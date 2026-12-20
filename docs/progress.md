@@ -199,3 +199,60 @@ Phase 4 gate: ruff ✔ · mypy --strict ✔ · pytest 615 passed.
   `KillSwitch.on_order` to the OMS, and call `on_token_failure` from the TokenManager. The worker
   assembly comes with the Phase 5/6 control surfaces.
 - Phase 8: the live-cancel race during `recover()`.
+
+## Phase 5: Frontend v1, 2026-12-21 (built; acceptance needs market hours)
+
+**Decisions** (asked up front):
+- auth is an httpOnly cookie JWT plus double-submit CSRF;
+- backend first;
+- live updates during market hours only;
+- everything binds to localhost.
+
+**Built**
+- **Worker engine** (`trading/engine.py`, `wiring.py`): one paper stack, with QuoteBook →
+  PaperBroker ← OMS ← RiskManager + KillSwitch, and one StrategyRuntime per deployment. It is fed
+  ticks, 1-minute bars and the clock under a single lock. Kill watch every 2 s, plus the
+  consecutive-rejection trigger. New legs are seeded from REST LTP. On restart it restores the kill
+  state, the paper book and the ledger.
+- **Redis command channel** (`trading/bus.py`): `cmd:worker` → `cmd:reply:<id>`, with a 15 s TTL, a
+  heartbeat, a state snapshot and event streams.
+  - `token.regenerate` runs in the background, so the sequential channel never blocks a kill behind
+    a ~30 s TOTP wait.
+- **REST API** (§9): auth, strategies (catalog, templates, validate, versions, duplicate),
+  deployments (create/start/pause/resume/stop/unhalt; LIVE → 403), state, positions, orders,
+  trades, P&L, risk limits and kill, instruments, underlyings, expiries, option chain, market
+  status, broker status and token regeneration. `/ws/stream` is authenticated with the same cookie.
+- **Web** (React 18 + AntD 5 + Tailwind + TanStack Query): an app shell with the mode badge, market
+  pills, a live dot and the kill banner, plus these pages:
+  - Dashboard;
+  - Strategies, Strategy detail and the 7-step **Strategy builder**:
+    - nested AND/OR conditions over the 70-indicator catalog;
+    - an AlgoTest-style legs table, including per-leg trail and re-entry, directional legs and
+      mirror;
+    - server validation mapped to each step;
+    - JSON drawer, Save / new version, Deploy to paper;
+  - Deployments, Positions, Orders & trades;
+  - **Option chain** (ATM/ITM shading; click an LTP to add the strike to a new strategy);
+  - **Risk** (limits clamped to the hard caps, kill history, Kill all / Reset);
+  - **Settings** (token status and regeneration, worker, feed, mode, static IP, sessions);
+  - **Logs** (kill events; live alerts and order events).
+
+**Tests:**
+- backend: `test_engine.py`, `test_api.py` (10) and `test_worker_token.py`;
+- web, 54 Vitest tests:
+  - builder round-trips for every template and step: rendering never rewrites the spec, and one
+    edit changes exactly one field;
+  - model helpers and the option chain → builder link;
+  - smoke renders of the step-5 pages against a mocked API.
+
+**Acceptance (with the user, during market hours):** build each template purely from the UI, deploy
+to paper, watch it live on the dashboard, then kill from the UI.
+
+**Known gaps / carried forward**
+- "Preview today" (resolved strikes, quantity and margin before saving) isn't built yet. The runtime
+  resolves them at entry.
+- Stored alert history comes with Telegram (Phase 6), and the broker audit view with live
+  enablement (Phase 8).
+- Static-IP verification is Phase 8. The holiday editor and charges table are a later phase.
+- Swing holding and `prev_day` / `next_day_time` entries are kept in the spec but can't be edited
+  (intraday only). Per-DTE exit overrides are kept and edited only through the JSON.

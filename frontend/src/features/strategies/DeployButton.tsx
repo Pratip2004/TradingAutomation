@@ -62,7 +62,7 @@ export function DeployButton({ strategy, type = "default" }: { strategy: T_Strat
         confirmLoading={create.isPending}
         onOk={() => form.submit()}
         onCancel={() => setOpen(false)}
-        destroyOnClose
+        destroyOnHidden
       >
         <div className="space-y-3">
           <Alert
