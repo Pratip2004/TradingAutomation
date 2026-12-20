@@ -7,13 +7,14 @@ from dataclasses import asdict
 from datetime import date
 from typing import Any, Protocol
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core.enums import InstrumentSource
+from app.core.enums import Exchange, InstrumentSource
 from app.core.logging import get_logger
 from app.db.models import Instrument
+from app.instruments.contracts import INDEX_SPOT_NAMES, Contract, contract_from_row
 from app.instruments.parsing import InstrumentRow
 
 log = get_logger(__name__)
@@ -35,6 +36,10 @@ class InstrumentRepository(Protocol):
     ) -> int: ...
 
     async def find_by_symbol(self, symbol: str, limit: int = 20) -> list[Instrument]: ...
+
+    async def contracts_for(self, exchange: Exchange, root: str) -> list[Contract]: ...
+
+    async def spot_for(self, exchange: Exchange, root: str) -> Instrument | None: ...
 
 
 class PostgresInstrumentRepository:
@@ -91,6 +96,36 @@ class PostgresInstrumentRepository:
                 .limit(limit)
             )
             return list(res.scalars().all())
+
+    async def contracts_for(self, exchange: Exchange, root: str) -> list[Contract]:
+        """Every live futures/options contract of a root (NIFTY, RELIANCE, GOLDM…)."""
+        r = root.strip().upper()
+        if exchange is Exchange.MCX:
+            cond = (Instrument.source == "mcx") & (func.upper(Instrument.symbol_name) == r)
+        else:
+            cond = (Instrument.source == "fno") & Instrument.trading_symbol.like(f"{r}-%")
+        async with self._sessions() as s:
+            res = await s.execute(
+                select(Instrument).where(cond, Instrument.exchange == exchange.value)
+            )
+            rows = res.scalars().all()
+        return [c for c in (contract_from_row(x) for x in rows) if c is not None]
+
+    async def spot_for(self, exchange: Exchange, root: str) -> Instrument | None:
+        """The cash/index instrument a root's derivatives are written on (None for MCX)."""
+        r = root.strip().upper()
+        if exchange is Exchange.MCX:
+            return None
+        if r in INDEX_SPOT_NAMES:
+            ex, name = INDEX_SPOT_NAMES[r]
+            cond = (Instrument.source == "index") & (Instrument.exchange == ex.value)
+            cond = cond & (func.upper(Instrument.trading_symbol) == name.upper())
+        else:
+            cond = (Instrument.source == "equity") & (Instrument.exchange == exchange.value)
+            cond = cond & (Instrument.trading_symbol == r)
+        async with self._sessions() as s:
+            res = await s.execute(select(Instrument).where(cond).limit(1))
+            return res.scalars().first()
 
 
 def _chunks(rows: Sequence[InstrumentRow], n: int) -> Iterable[Sequence[InstrumentRow]]:
