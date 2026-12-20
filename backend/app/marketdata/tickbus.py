@@ -25,6 +25,7 @@ CHANNEL_TICK = "stream:tick"
 CHANNEL_FEED_STATUS = "stream:feed_status"
 CHANNEL_ORDER = "stream:broker_order"  # raw broker order feed; the OMS uses stream:order
 CHANNEL_CANDLE = "stream:candle"
+REDIS_FEED_STATUS_KEY = "state:feed_status"
 
 
 @dataclass
@@ -109,6 +110,9 @@ class RedisPublisher:
 
     async def publish_event(self, channel: str, payload: dict[str, Any]) -> None:
         try:
-            await self._redis.publish(channel, json.dumps(payload, default=str))
+            raw = json.dumps(payload, default=str)
+            if channel == CHANNEL_FEED_STATUS:  # the API reads the latest status
+                await self._redis.set(REDIS_FEED_STATUS_KEY, raw, ex=120)
+            await self._redis.publish(channel, raw)
         except Exception as e:
             log.warning("redis_event_publish_failed", channel=channel, error=str(e))

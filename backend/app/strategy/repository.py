@@ -42,6 +42,17 @@ class StrategyVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class StrategySummary:
+    id: str
+    name: str
+    latest_version: int
+    tags: list[str]
+    created_at: datetime
+    updated_at: datetime
+    spec: StrategySpec  # latest version
+
+
+@dataclass(frozen=True, slots=True)
 class Deployment:
     id: str
     strategy_id: str
@@ -129,6 +140,37 @@ class StrategyRepository:
         return StrategyVersion(
             strategy_id, version, StrategySpec.model_validate(r.spec), r.created_at
         )
+
+    async def list_strategies(self) -> list[StrategySummary]:
+        q = (
+            select(StrategyRecord, StrategyVersionRecord.spec)
+            .join(
+                StrategyVersionRecord,
+                (StrategyVersionRecord.strategy_id == StrategyRecord.id)
+                & (StrategyVersionRecord.version == StrategyRecord.latest_version),
+            )
+            .order_by(StrategyRecord.updated_at.desc())
+        )
+        async with self._sessions() as s:
+            rows = (await s.execute(q)).all()
+        return [
+            StrategySummary(
+                r.id,
+                r.name,
+                r.latest_version,
+                list(r.tags),
+                r.created_at,
+                r.updated_at,
+                StrategySpec.model_validate(spec),
+            )
+            for r, spec in rows
+        ]
+
+    async def summary(self, strategy_id: str) -> StrategySummary:
+        for x in await self.list_strategies():
+            if x.id == strategy_id:
+                return x
+        raise KeyError(strategy_id)
 
     async def versions(self, strategy_id: str) -> list[int]:
         async with self._sessions() as s:

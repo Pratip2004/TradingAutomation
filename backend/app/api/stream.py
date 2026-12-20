@@ -3,13 +3,16 @@
 Client → server: {"action": "subscribe"|"unsubscribe", "topics": ["tick:NSE:2885", "feed_status",
 "candle:NIDX:40000001", "order"]}. A topic without an instrument matches all events of that type.
 Ticks are already throttled to ≤4/s per instrument by the worker's RedisPublisher.
-JWT auth is added with login in Phase 5 (the API binds to localhost until then).
+Authenticated with the session cookie (same JWT as REST); closes with 4401 otherwise.
+Events: tick, candle, feed_status (market data); snapshot (engine state, ~1/s), order,
+deployment_state, kill, alert (trading engine).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -22,8 +25,12 @@ log = get_logger(__name__)
 TYPE_BY_CHANNEL = {
     "stream:tick": "tick",
     "stream:feed_status": "feed_status",
-    "stream:order": "order",
     "stream:candle": "candle",
+    "stream:snapshot": "snapshot",
+    "stream:order": "order",
+    "stream:deployment_state": "deployment_state",
+    "stream:kill": "kill",
+    "stream:alert": "alert",
 }
 
 
@@ -34,11 +41,14 @@ def matches(topics: set[str], kind: str, payload: dict[str, Any]) -> bool:
     return isinstance(inst, str) and f"{kind}:{inst}" in topics
 
 
-def build_router(redis: Redis) -> APIRouter:
+def build_router(redis: Redis, authorize: Callable[[WebSocket], bool]) -> APIRouter:
     router = APIRouter()
 
     @router.websocket("/ws/stream")
     async def stream(ws: WebSocket) -> None:
+        if not authorize(ws):
+            await ws.close(code=4401)
+            return
         await ws.accept()
         topics: set[str] = set()
         pubsub = redis.pubsub()

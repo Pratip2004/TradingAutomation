@@ -1,54 +1,91 @@
-"""FastAPI app factory (API process). Phase 1: health only."""
+"""FastAPI app factory (API process). Reads Postgres/Redis, sends commands to the worker over Redis;
+never holds a broker adapter or places orders. Bind it to 127.0.0.1 (see docs/runbook.md)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
-from redis.asyncio import Redis
+from fastapi import FastAPI, WebSocket
 from sqlalchemy import text
 
+from app.api import auth, broker, deployments, market, risk, strategies, trading
+from app.api.deps import ApiState
+from app.api.security import SESSION_COOKIE, read
 from app.api.stream import build_router
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.core.clock import Clock, SystemClock
+from app.core.container import build_container
 from app.core.logging import configure_logging
-from app.db.session import make_engine
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
+def create_app(
+    settings: Settings | None = None,
+    *,
+    state: ApiState | None = None,
+    clock: Clock | None = None,
+) -> FastAPI:
+    """`state` injects a prebuilt ApiState (tests); otherwise the container is built at startup."""
+    settings = settings or get_settings()
     configure_logging(settings.log_level)
-    engine = make_engine(settings.database_url)
-    redis: Redis = Redis.from_url(settings.redis_url, decode_responses=True)
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        yield
-        await redis.aclose()
-        await engine.dispose()
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            if state is None:
+                c = await stack.enter_async_context(build_container(settings))
+                app.state.api = ApiState.build(
+                    settings=settings,
+                    clock=clock or SystemClock(),
+                    sessions=c.sessions,
+                    redis=c.redis,
+                    client=c.client,
+                    tokens=c.tokens,
+                )
+            else:
+                app.state.api = state
+            yield
 
-    app = FastAPI(title="IndAlgo", version="0.1.0", lifespan=lifespan)
-    app.include_router(build_router(redis))
+    app = FastAPI(title="IndAlgo", version="0.5.0", lifespan=lifespan)
+    if state is not None:
+        app.state.api = state
+
+    for r in (auth, strategies, deployments, trading, risk, market, broker):
+        app.include_router(r.router)
+
+    def authorize(ws: WebSocket) -> bool:
+        st: ApiState = ws.app.state.api
+        token = ws.cookies.get(SESSION_COOKIE)
+        user = read(token, st.settings.jwt_secret.get_secret_value()) if token else None
+        return user is not None and user == st.settings.admin_username
+
+    class _LazyRedis:  # the stream router needs Redis before the lifespan has built it
+        def __getattr__(self, name: str) -> Any:
+            return getattr(app.state.api.redis, name)
+
+    app.include_router(build_router(_LazyRedis(), authorize))  # type: ignore[arg-type]
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
+        st: ApiState = app.state.api
         checks: dict[str, Any] = {}
         try:
-            async with engine.connect() as conn:
-                await conn.execute(text("SELECT 1"))
+            async with st.sessions() as s:
+                await s.execute(text("SELECT 1"))
             checks["db"] = "ok"
         except Exception as e:
             checks["db"] = f"error: {type(e).__name__}"
         try:
-            await redis.ping()
+            await st.redis.ping()
             checks["redis"] = "ok"
         except Exception as e:
             checks["redis"] = f"error: {type(e).__name__}"
-        ok = all(v == "ok" for v in checks.values())
+        checks["worker"] = "ok" if await st.commands.heartbeat() else "down"
+        ok = checks["db"] == "ok" and checks["redis"] == "ok"
         return {"status": "ok" if ok else "degraded", "checks": checks}
 
     return app
 
 
-app = create_app()
+app = create_app()  # uvicorn app.main:app --host 127.0.0.1 --port 8001

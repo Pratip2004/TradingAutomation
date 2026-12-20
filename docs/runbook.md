@@ -97,3 +97,24 @@ reset**. The kill state is persisted (`kill_events`) and survives restarts.
   Watch for `runtime.exit_failing` in the logs. The broker's own cutoff square-off is the last resort.
 - **After a reset:** halted runtimes stay HALTED. Un-halt each one explicitly once it is flat
   (`StrategyRuntime.unhalt()`, which the UI exposes in Phase 5). A runtime with open legs refuses.
+
+## API and dashboard login (Phase 5)
+
+```bash
+cd backend
+uv run indalgo auth setup        # prompts for username + password (hidden); writes ADMIN_USERNAME,
+                                 # ADMIN_PASSWORD_HASH (argon2) and JWT_SECRET into ../.env
+uv run python -m app.worker      # trading worker (engine, feeds, kill switch)
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+- The API and the dashboard bind to **127.0.0.1 only**. From another device use an SSH tunnel:
+  `ssh -L 5173:127.0.0.1:5173 -L 8001:127.0.0.1:8001 <host>`.
+- The session is a JWT in an httpOnly, SameSite=Strict cookie, valid for 12 hours. Every write also
+  needs the `X-CSRF-Token` header, which echoes the `ia_csrf` cookie (the UI does this). Five wrong
+  passwords lock login for 60 s.
+- The API never trades. Deployment and kill commands go to the worker over Redis (`cmd:worker`). If
+  the worker is down they fail with 503, **except the kill**: a kill is then stored in `kill_events`
+  and the worker comes up killed.
+- `/api/state` is the worker's live snapshot (P&L, positions, deployments, kill). The UI gets the same
+  snapshot about once a second on `/ws/stream`.

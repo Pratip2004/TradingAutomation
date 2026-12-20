@@ -607,5 +607,49 @@ def _print_replay(res: Any) -> None:
         raise typer.Exit(1)
 
 
+# ------------------------------------------------------------------ auth
+
+
+auth_app = typer.Typer(no_args_is_help=True, help="Dashboard login")
+app.add_typer(auth_app, name="auth")
+
+
+@auth_app.command("setup")
+def auth_setup(
+    username: Annotated[str, typer.Option(prompt=True, help="Dashboard username")],
+    env_file: Annotated[str, typer.Option(help="The .env to update")] = "../.env",
+    rotate_secret: Annotated[bool, typer.Option(help="Replace an existing JWT_SECRET")] = False,
+) -> None:
+    """Set ADMIN_USERNAME, ADMIN_PASSWORD_HASH (argon2) and JWT_SECRET in .env. The password is
+    read without echo and only its hash is written; nothing secret is printed."""
+    import secrets
+    from pathlib import Path
+
+    from app.api.security import hash_password
+
+    password = typer.prompt("Password", hide_input=True, confirmation_prompt=True)
+    if len(password) < 10:
+        typer.secho("use at least 10 characters", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    path = Path(env_file)
+    lines = path.read_text().splitlines() if path.exists() else []
+    current = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in lines if "=" in ln}
+    # single quotes: the argon2 hash contains '$' (no variable expansion in dotenv/compose)
+    values = {"ADMIN_USERNAME": username, "ADMIN_PASSWORD_HASH": f"'{hash_password(password)}'"}
+    if rotate_secret or not current.get("JWT_SECRET", "").strip():
+        values["JWT_SECRET"] = secrets.token_hex(32)
+    out, seen = [], set()
+    for ln in lines:
+        key = ln.split("=", 1)[0] if "=" in ln and not ln.startswith("#") else None
+        if key in values:
+            out.append(f"{key}={values[key]}")
+            seen.add(key)
+        else:
+            out.append(ln)
+    out += [f"{k}={v}" for k, v in values.items() if k not in seen]
+    path.write_text("\n".join(out) + "\n")
+    typer.echo(f"updated {', '.join(values)} in {path} (restart the API to apply)")
+
+
 if __name__ == "__main__":
     app()
