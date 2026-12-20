@@ -154,6 +154,7 @@ class StrategyRuntime:
         self._sq_at: datetime | None = None
         self._universe: ContractUniverse | None = None
         self._exit_attempts = 0
+        self._next_exit_retry: datetime | None = None
         self._saved_at: datetime | None = None
         deps.oms.subscribe(self.on_order)
 
@@ -196,8 +197,19 @@ class StrategyRuntime:
         if self.state.phase is Phase.PAUSED:
             await self._set_phase(self.state.resume_phase or Phase.WAITING_ENTRY, "resumed")
 
+    async def unhalt(self) -> None:
+        """After a kill reset: a flat, halted runtime may take entries again (manual action)."""
+        s = self.state
+        if s.phase is not Phase.HALTED:
+            return
+        if s.trade is not None and s.trade.open_legs:
+            raise RuntimeError(f"{self.id} still has open legs: flatten them before un-halting")
+        s.halt_reason = None
+        await self._set_phase(Phase.WAITING_ENTRY if s.day else Phase.IDLE, "un-halted")
+
     async def halt(self, reason: str) -> None:
-        """Kill: cancel working entries, flatten every open leg, accept nothing new."""
+        """Kill: cancel working entries, flatten every open leg, accept nothing new. A halted
+        runtime stays halted (across restarts) until it is explicitly resumed."""
         self.state.halt_reason = reason
         for b in list(self._batches):
             if b.kind in ("entry", "reentry"):
@@ -863,17 +875,24 @@ class StrategyRuntime:
         stranded = [lg for lg in t.open_legs if not self._exiting(lg)]
         if not stranded or any(b.batch.status is BatchStatus.WORKING for b in self._batches):
             return
+        # Square-off ladder: MAX_EXIT_ATTEMPTS immediate retries; then HALTED (no new entries) and
+        # retries with backoff (10 s, 20 s, 40 s, then every 60 s) until flat — never give up on a
+        # position (the broker's own cutoff square-off is the last resort).
+        if self._next_exit_retry is not None and now < self._next_exit_retry:
+            return
         self._exit_attempts += 1
         if self._exit_attempts > MAX_EXIT_ATTEMPTS:
+            n = self._exit_attempts - MAX_EXIT_ATTEMPTS
+            self._next_exit_retry = now + timedelta(seconds=min(10 * 2 ** (n - 1), 60))
+            log.error(
+                "runtime.exit_failing",
+                deployment_id=self.id,
+                legs=[lg.leg_id for lg in stranded],
+                attempt=self._exit_attempts,
+            )
             if self.state.phase is not Phase.HALTED:
-                log.error(
-                    "runtime.exit_failed",
-                    deployment_id=self.id,
-                    legs=[lg.leg_id for lg in stranded],
-                )
-                self.state.halt_reason = "exit orders keep failing: manual intervention needed"
+                self.state.halt_reason = "exit orders keep failing: retrying, check the broker"
                 await self._set_phase(Phase.HALTED, self.state.halt_reason)
-            return
         purpose = OrderPurpose.KILL if self.state.phase is Phase.HALTED else OrderPurpose.EXIT
         await self._start_exit(stranded, t.exit_requested, purpose, kind="exit")
 
@@ -1026,7 +1045,7 @@ class StrategyRuntime:
                 t.exit_requested = t.exit_requested or "leg_stop"  # make sure the leg gets closed
             await self._save()
             return
-        self._exit_attempts = 0
+        self._exit_attempts, self._next_exit_retry = 0, None
         if b.kind == "leg_exit":
             for lg in b.legs:
                 await self._maybe_reenter_leg(t, lg, now)

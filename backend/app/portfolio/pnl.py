@@ -153,6 +153,10 @@ class PnLLedger:
             if b.net_qty and (deployment_id is None or dep == deployment_id)
         )
 
+    def open_books(self) -> list[tuple[str, Contract, int]]:
+        """(deployment_id, contract, net_qty) of every open position."""
+        return [(d, b.contract, b.net_qty) for (d, _s), b in self._books.items() if b.net_qty]
+
     def positions(self) -> set[tuple[str, str]]:
         """(deployment_id, security_id) of every open position."""
         return {key for key, b in self._books.items() if b.net_qty}
