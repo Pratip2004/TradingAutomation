@@ -137,6 +137,19 @@ async def test_strategy_crud(api: httpx.AsyncClient) -> None:
     assert (await api.get("/api/strategies/st_nope")).status_code == 404
 
 
+async def test_builder_pickers(api: httpx.AsyncClient) -> None:
+    await login(api)
+    cat = {c["name"]: c for c in (await api.get("/api/strategies/catalog")).json()}
+    assert cat["ema"]["params"]["period"] == 20 and cat["macd"]["fields"] == [
+        "line",
+        "signal",
+        "hist",
+    ]
+    assert all(isinstance(c["runtime_supported"], bool) for c in cat.values())
+    und = await api.get("/api/instruments/underlyings")  # empty master in tests is fine
+    assert und.status_code == 200 and isinstance(und.json(), list)
+
+
 # ---------------------------------------------------------------- deployments + worker
 
 

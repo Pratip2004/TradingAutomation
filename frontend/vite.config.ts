@@ -1,4 +1,3 @@
-/// <reference types="vitest/config" />
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
@@ -16,11 +15,5 @@ export default defineConfig({
       "/api": { target: API, changeOrigin: false },
       "/ws": { target: API.replace("http", "ws"), ws: true },
     },
-  },
-  test: {
-    environment: "jsdom",
-    globals: true,
-    setupFiles: ["./src/test/setup.ts"],
-    css: false,
   },
 });

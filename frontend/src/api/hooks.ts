@@ -233,3 +233,19 @@ export function useKillReset() {
     },
   });
 }
+
+// ---------------------------------------------------------------- builder pickers
+
+export const useCatalog = () =>
+  useQuery({
+    queryKey: ["catalog"],
+    queryFn: () => api<S["IndicatorOut"][]>("/api/strategies/catalog"),
+    staleTime: Infinity,
+  });
+
+export const useUnderlyings = () =>
+  useQuery({
+    queryKey: ["underlyings"],
+    queryFn: () => api<S["UnderlyingOut"][]>("/api/instruments/underlyings"),
+    staleTime: 60 * 60_000,
+  });

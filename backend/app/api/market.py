@@ -111,6 +111,44 @@ async def search(
     ]
 
 
+class UnderlyingOut(BaseModel):
+    symbol: str
+    exchange: str
+
+
+@router.get("/instruments/underlyings")
+async def underlyings(st: State, _u: User) -> list[UnderlyingOut]:
+    """Every root with live derivatives in the instruments master (NIFTY, RELIANCE, GOLDM…)."""
+    root = func.split_part(Instrument.trading_symbol, "-", 1)
+    fno = (
+        select(root.label("s"), Instrument.exchange)
+        .where(Instrument.source == "fno", Instrument.expiry_date >= st.clock.now().date())
+        .distinct()
+    )
+    mcx = (
+        select(func.upper(Instrument.symbol_name).label("s"), Instrument.exchange)
+        .where(Instrument.source == "mcx", Instrument.expiry_date >= st.clock.now().date())
+        .distinct()
+    )
+    async with st.sessions() as s:
+        rows = list((await s.execute(fno)).all()) + list((await s.execute(mcx)).all())
+    first = (
+        "NIFTY",
+        "BANKNIFTY",
+        "FINNIFTY",
+        "MIDCPNIFTY",
+        "SENSEX",
+        "BANKEX",
+        "GOLDM",
+        "CRUDEOIL",
+    )
+    out = sorted(
+        {(str(r[0]), str(r[1])) for r in rows if r[0]},
+        key=lambda x: (x[0] not in first, first.index(x[0]) if x[0] in first else 0, x),
+    )
+    return [UnderlyingOut(symbol=s, exchange=e) for s, e in out]
+
+
 @router.get("/instruments/expiries")
 async def expiries(
     st: State, _u: User, underlying: str, exchange: Exchange = Exchange.NSE

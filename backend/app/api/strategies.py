@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 
 from app.api.deps import State, User
 from app.backtest_bridge.translator import backtestability
+from app.indicators.catalog import CATALOG, RUNTIME_UNSUPPORTED
 from app.strategy.compiler import compile_spec
 from app.strategy.repository import StrategySummary
 from app.strategy.schema import StrategySpec, runtime_support, validate_spec
@@ -135,6 +136,33 @@ async def list_strategies(st: State, _u: User) -> list[StrategyOut]:
 @router.get("/templates")
 async def templates(_u: User) -> list[Template]:
     return [Template.model_validate(t) for t in list_templates()]
+
+
+class IndicatorOut(BaseModel):
+    name: str
+    category: str
+    fields: list[str]
+    params: dict[str, float | int | str]
+    description: str
+    backtestable: bool
+    runtime_supported: bool
+
+
+@router.get("/catalog")
+async def catalog(_u: User) -> list[IndicatorOut]:
+    """The condition vocabulary (engine built-ins + extended indicators) for the builder."""
+    return [
+        IndicatorOut(
+            name=d.name,
+            category=d.category,
+            fields=list(d.fields),
+            params=dict(d.params),
+            description=d.description,
+            backtestable=d.backtestable,
+            runtime_supported=d.name not in RUNTIME_UNSUPPORTED,
+        )
+        for d in CATALOG.values()
+    ]
 
 
 @router.post("/validate")

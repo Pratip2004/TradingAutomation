@@ -90,6 +90,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/strategies/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Catalog
+         * @description The condition vocabulary (engine built-ins + extended indicators) for the builder.
+         */
+        get: operations["catalog_api_strategies_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/strategies/validate": {
         parameters: {
             query?: never;
@@ -517,6 +537,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/instruments/underlyings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Underlyings
+         * @description Every root with live derivatives in the instruments master (NIFTY, RELIANCE, GOLDM…).
+         */
+        get: operations["underlyings_api_instruments_underlyings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/instruments/expiries": {
         parameters: {
             query?: never;
@@ -836,6 +876,25 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IndicatorOut */
+        IndicatorOut: {
+            /** Name */
+            name: string;
+            /** Category */
+            category: string;
+            /** Fields */
+            fields: string[];
+            /** Params */
+            params: {
+                [key: string]: number | string;
+            };
+            /** Description */
+            description: string;
+            /** Backtestable */
+            backtestable: boolean;
+            /** Runtime Supported */
+            runtime_supported: boolean;
         };
         /** InstrumentOut */
         InstrumentOut: {
@@ -1249,6 +1308,13 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** UnderlyingOut */
+        UnderlyingOut: {
+            /** Symbol */
+            symbol: string;
+            /** Exchange */
+            exchange: string;
+        };
         /** Validation */
         Validation: {
             /** Ok */
@@ -1446,6 +1512,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Template"][];
+                };
+            };
+        };
+    };
+    catalog_api_strategies_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndicatorOut"][];
                 };
             };
         };
@@ -2244,6 +2330,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    underlyings_api_instruments_underlyings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnderlyingOut"][];
                 };
             };
         };

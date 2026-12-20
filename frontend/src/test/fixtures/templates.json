@@ -1,0 +1,956 @@
+{
+ "nifty_920_short_straddle": {
+  "spec_version": 1,
+  "name": "NIFTY 09:20 short straddle",
+  "description": "",
+  "underlying": "NIFTY",
+  "exchange": "NSE",
+  "price_source": "spot",
+  "timeframe": "1m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "time",
+    "time": "09:20",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": null,
+    "bearish": null,
+    "filter": null,
+    "window_start": "09:15",
+    "last_entry": "15:00",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 1,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": [
+    {
+     "id": "CE",
+     "action": "sell",
+     "instrument": "CE",
+     "strike": {
+      "by": "atm_offset",
+      "value": 0.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    },
+    {
+     "id": "PE",
+     "action": "sell",
+     "instrument": "PE",
+     "strike": {
+      "by": "atm_offset",
+      "value": 0.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bullish": null,
+   "bearish": null,
+   "bearish_mirror": false
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "intrabar",
+    "every": "5m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": {
+     "unit": "pct",
+     "value": 50.0
+    },
+    "stop": null,
+    "trailing": null
+   },
+   "per_leg": {
+    "target": null,
+    "stop": {
+     "unit": "pct",
+     "value": 25.0
+    },
+    "on_stop": "keep_others"
+   },
+   "dte_overrides": {},
+   "square_off": "15:10",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": false,
+   "underlying_stop": null
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": [
+   "options",
+   "intraday",
+   "selling"
+  ]
+ },
+ "nifty_ema_cross_futures": {
+  "spec_version": 1,
+  "name": "NIFTY EMA 9/21 futures",
+  "description": "",
+  "underlying": "NIFTY",
+  "exchange": "NSE",
+  "price_source": "spot",
+  "timeframe": "5m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "signal",
+    "time": "09:20",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": {
+     "left": {
+      "ind": "ema",
+      "params": {
+       "period": 9
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": "crosses_above",
+     "right": {
+      "ind": "ema",
+      "params": {
+       "period": 21
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "bearish": {
+     "left": {
+      "ind": "ema",
+      "params": {
+       "period": 9
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": "crosses_below",
+     "right": {
+      "ind": "ema",
+      "params": {
+       "period": 21
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "filter": null,
+    "window_start": "09:15",
+    "last_entry": "14:30",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 4,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": null,
+   "bullish": [
+    {
+     "id": "FUT",
+     "action": "buy",
+     "instrument": "FUT",
+     "strike": {
+      "by": "atm_offset",
+      "value": 0.0
+     },
+     "expiry": {
+      "by": "monthly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bearish": null,
+   "bearish_mirror": true
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "close",
+    "every": "5m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": null,
+    "stop": null,
+    "trailing": null
+   },
+   "per_leg": null,
+   "dte_overrides": {},
+   "square_off": "15:10",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": true,
+   "underlying_stop": {
+    "atr_mult": null,
+    "atr_period": 14,
+    "tf": "1d",
+    "points": 60.0,
+    "trail": false,
+    "target_mult": null
+   }
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": [
+   "futures",
+   "intraday",
+   "trend"
+  ]
+ },
+ "goldm_supertrend": {
+  "spec_version": 1,
+  "name": "MCX GOLDM Supertrend trend",
+  "description": "",
+  "underlying": "GOLDM",
+  "exchange": "MCX",
+  "price_source": "futures",
+  "timeframe": "15m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "signal",
+    "time": "09:20",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": {
+     "left": {
+      "ind": "supertrend",
+      "params": {},
+      "field": "direction",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": ">",
+     "right": {
+      "ind": "value",
+      "params": {
+       "value": 0
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "bearish": {
+     "left": {
+      "ind": "supertrend",
+      "params": {},
+      "field": "direction",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": "<",
+     "right": {
+      "ind": "value",
+      "params": {
+       "value": 0
+      },
+      "field": null,
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "filter": null,
+    "window_start": "09:00",
+    "last_entry": "22:30",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 3,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": null,
+   "bullish": [
+    {
+     "id": "FUT",
+     "action": "buy",
+     "instrument": "FUT",
+     "strike": {
+      "by": "atm_offset",
+      "value": 0.0
+     },
+     "expiry": {
+      "by": "monthly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bearish": null,
+   "bearish_mirror": true
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "close",
+    "every": "15m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": null,
+    "stop": null,
+    "trailing": null
+   },
+   "per_leg": null,
+   "dte_overrides": {},
+   "square_off": "23:15",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": true,
+   "underlying_stop": {
+    "atr_mult": 2.0,
+    "atr_period": 14,
+    "tf": "15m",
+    "points": null,
+    "trail": false,
+    "target_mult": null
+   }
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": [
+   "commodity",
+   "intraday",
+   "trend"
+  ]
+ },
+ "nifty_short_strangle": {
+  "spec_version": 1,
+  "name": "NIFTY short strangle (2% OTM)",
+  "description": "",
+  "underlying": "NIFTY",
+  "exchange": "NSE",
+  "price_source": "spot",
+  "timeframe": "1m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "time",
+    "time": "09:30",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": null,
+    "bearish": null,
+    "filter": null,
+    "window_start": "09:15",
+    "last_entry": "15:00",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 1,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": [
+    {
+     "id": "CE",
+     "action": "sell",
+     "instrument": "CE",
+     "strike": {
+      "by": "pct_otm",
+      "value": 2.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    },
+    {
+     "id": "PE",
+     "action": "sell",
+     "instrument": "PE",
+     "strike": {
+      "by": "pct_otm",
+      "value": 2.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bullish": null,
+   "bearish": null,
+   "bearish_mirror": false
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "intrabar",
+    "every": "5m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": {
+     "unit": "pct",
+     "value": 50.0
+    },
+    "stop": {
+     "unit": "pct",
+     "value": 40.0
+    },
+    "trailing": null
+   },
+   "per_leg": null,
+   "dte_overrides": {},
+   "square_off": "15:10",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": false,
+   "underlying_stop": null
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": []
+ },
+ "nifty_iron_condor": {
+  "spec_version": 1,
+  "name": "NIFTY iron condor",
+  "description": "",
+  "underlying": "NIFTY",
+  "exchange": "NSE",
+  "price_source": "spot",
+  "timeframe": "1m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "time",
+    "time": "09:30",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": null,
+    "bearish": null,
+    "filter": null,
+    "window_start": "09:15",
+    "last_entry": "15:00",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 1,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": [
+    {
+     "id": "CE_wing",
+     "action": "buy",
+     "instrument": "CE",
+     "strike": {
+      "by": "atm_offset",
+      "value": 8.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    },
+    {
+     "id": "PE_wing",
+     "action": "buy",
+     "instrument": "PE",
+     "strike": {
+      "by": "atm_offset",
+      "value": -8.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    },
+    {
+     "id": "CE_short",
+     "action": "sell",
+     "instrument": "CE",
+     "strike": {
+      "by": "atm_offset",
+      "value": 4.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    },
+    {
+     "id": "PE_short",
+     "action": "sell",
+     "instrument": "PE",
+     "strike": {
+      "by": "atm_offset",
+      "value": -4.0
+     },
+     "expiry": {
+      "by": "weekly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bullish": null,
+   "bearish": null,
+   "bearish_mirror": false
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "intrabar",
+    "every": "5m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": {
+     "unit": "pct",
+     "value": 60.0
+    },
+    "stop": {
+     "unit": "pct",
+     "value": 50.0
+    },
+    "trailing": null
+   },
+   "per_leg": null,
+   "dte_overrides": {},
+   "square_off": "15:10",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": false,
+   "underlying_stop": null
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": []
+ },
+ "nifty_orb_futures": {
+  "spec_version": 1,
+  "name": "NIFTY ORB futures",
+  "description": "",
+  "underlying": "NIFTY",
+  "exchange": "NSE",
+  "price_source": "spot",
+  "timeframe": "5m",
+  "lots": 1,
+  "lot_size": null,
+  "schedule": {
+   "weekdays": null,
+   "dte": null,
+   "entry": {
+    "type": "signal",
+    "time": "09:20",
+    "times": null,
+    "prev_day": false,
+    "signal": null,
+    "bullish": {
+     "left": {
+      "ind": "price",
+      "params": {},
+      "field": "close",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": "crosses_above",
+     "right": {
+      "ind": "orb",
+      "params": {},
+      "field": "high",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "bearish": {
+     "left": {
+      "ind": "price",
+      "params": {},
+      "field": "close",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     },
+     "op": "crosses_below",
+     "right": {
+      "ind": "orb",
+      "params": {},
+      "field": "low",
+      "tf": null,
+      "shift": 0,
+      "mul": 1.0,
+      "add": 0.0
+     }
+    },
+    "filter": null,
+    "window_start": "09:15",
+    "last_entry": "13:00",
+    "next_day_time": "09:20"
+   },
+   "max_trades_per_day": 1,
+   "reentry_after_stop": 0
+  },
+  "position": {
+   "legs": null,
+   "bullish": [
+    {
+     "id": "FUT",
+     "action": "buy",
+     "instrument": "FUT",
+     "strike": {
+      "by": "atm_offset",
+      "value": 0.0
+     },
+     "expiry": {
+      "by": "monthly",
+      "n": 0,
+      "skip_expiry_day": false,
+      "min_days": 0
+     },
+     "lots": 1,
+     "exits": null,
+     "trail": null,
+     "reentry": null
+    }
+   ],
+   "bearish": null,
+   "bearish_mirror": true
+  },
+  "exits": {
+   "evaluation": {
+    "mode": "intrabar",
+    "every": "5m"
+   },
+   "pnl_basis": "gross",
+   "combined": {
+    "target": null,
+    "stop": null,
+    "trailing": null
+   },
+   "per_leg": null,
+   "dte_overrides": {},
+   "square_off": "15:10",
+   "spot_move_points": null,
+   "exit_signal": null,
+   "exit_bullish": null,
+   "exit_bearish": null,
+   "exit_on_opposite_signal": false,
+   "underlying_stop": {
+    "atr_mult": null,
+    "atr_period": 14,
+    "tf": "1d",
+    "points": 50.0,
+    "trail": false,
+    "target_mult": 2.0
+   }
+  },
+  "risk": {
+   "max_loss_per_day": null
+  },
+  "costs": {
+   "brokerage_per_order": 10.0,
+   "slippage_points": 0.5,
+   "fut_slippage_points": 1.0,
+   "taxes": true
+  },
+  "holding": {
+   "mode": "intraday",
+   "max_days": 5,
+   "exit_time": "15:20",
+   "exit_before_expiry": 0,
+   "check": "15m"
+  },
+  "execution": {
+   "entry_order": "LIMIT_CHASE",
+   "exit_order": "LIMIT_CHASE",
+   "chase": {
+    "ticks": 2,
+    "max_modifications": 5,
+    "interval_s": 3.0,
+    "then": "MARKET"
+   },
+   "exit_execution": "engine",
+   "product": "INTRADAY",
+   "hedge_first": true
+  },
+  "sizing": {
+   "mode": "fixed_lots",
+   "risk_pct": null,
+   "capital_pct": null
+  },
+  "tags": []
+ }
+}
