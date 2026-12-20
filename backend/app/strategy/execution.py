@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
@@ -77,6 +77,8 @@ class LegBatch:
     purpose: OrderPurpose
     stages: list[list[LegOrder]]
     on_fill: Callable[[LegFill], None] | None = None
+    # (leg_id, internal order id), awaited before the order reaches the broker
+    on_placed: Callable[[str, str], Awaitable[None]] | None = None
     status: BatchStatus = BatchStatus.WORKING
     fills: dict[str, LegFill] = field(default_factory=dict)
     failure: str | None = None
@@ -253,8 +255,10 @@ class LegBatch:
         )
         w.last_priced = now
 
-        def created(o: ManagedOrder) -> None:
+        async def created(o: ManagedOrder) -> None:
             w.order_id = o.internal_id  # before any (synchronous) broker event can arrive
+            if self.on_placed:
+                await self.on_placed(leg.leg_id, o.internal_id)
 
         order = await self.oms.submit(intent, on_created=created)
         # Idempotent: a no-op if the OMS listener already delivered this outcome.

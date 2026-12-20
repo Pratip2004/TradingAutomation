@@ -37,18 +37,18 @@ from app.broker.paper.adapter import QuoteSource
 from app.broker.paper.charges import order_charges
 from app.core.calendar import MarketCalendar
 from app.core.clock import IST, Clock, ist_combine, require_aware
-from app.core.enums import Exchange, FeedSegment, Mode, Side
+from app.core.enums import Exchange, FeedSegment, Mode, OrderStatus, Side
 from app.core.logging import get_logger
 from app.indicators.compute import DAILY_TFS, TF_MINUTES, resample
 from app.instruments.contracts import Contract, ContractKind, ContractUniverse
 from app.instruments.ids import ScripRef
 from app.instruments.resolver import ChainFetcher, ExpiryResolver, ResolveError, resolve_legs
-from app.oms.manager import OrderManager
+from app.oms.manager import OmsError, OrderManager
 from app.oms.models import ManagedOrder, OrderPurpose
 from app.strategy.compiler import CompiledStrategy
 from app.strategy.conditions import ConditionEvaluator
 from app.strategy.execution import BatchStatus, LegBatch, LegFill, LegOrder
-from app.strategy.levels import leg_offset, set_trade_levels
+from app.strategy.levels import leg_offset, set_leg_levels, set_trade_levels
 from app.strategy.schema import Leg, Operand, all_legs, legs_for
 from app.strategy.state import LegState, Phase, RuntimeState, TradeState
 
@@ -56,6 +56,7 @@ log = get_logger(__name__)
 
 ONE_MIN = timedelta(minutes=1)
 MAX_EXIT_ATTEMPTS = 3
+PROGRESS_SAVE = timedelta(seconds=5)
 DIRECTIONS = ("bearish", "bullish")  # engine: sorted labels → bearish first on a tie
 
 
@@ -147,14 +148,12 @@ class StrategyRuntime:
             self._m1_rows = [{str(k): v for k, v in r.items()} for r in records]
         self._keep_minutes = self._history_minutes()
         self._batches: list[_Batch] = []
-        self._triggers: list[tuple[datetime, str]] = []
-        self._spot_hi: Decimal | None = None
-        self._spot_lo: Decimal | None = None
         self._next_check: datetime | None = None
         self._session: tuple[datetime, datetime] | None = None
         self._sq_at: datetime | None = None
         self._universe: ContractUniverse | None = None
         self._exit_attempts = 0
+        self._saved_at: datetime | None = None
         deps.oms.subscribe(self.on_order)
 
     # ================================================================== lifecycle
@@ -162,7 +161,8 @@ class StrategyRuntime:
     async def start_day(self, day: date) -> None:
         s = self.state
         sched = self.spec.schedule
-        if s.day != day:
+        new_day = s.day != day
+        if new_day:
             s.day, s.trades_today, s.day_realised = day, 0, Decimal(0)
             s.reentries_left = sched.reentry_after_stop
             s.done_entry_times, s.pending_entries, s.free_at = [], [], None
@@ -182,7 +182,8 @@ class StrategyRuntime:
         if sched.dte is not None and s.dte not in sched.dte:
             await self._set_phase(Phase.DONE, f"dte {s.dte} filtered out")
             return
-        if s.phase in (Phase.IDLE, Phase.DONE):
+        # a restart on the same day keeps the phase (a day that is DONE stays done)
+        if s.phase is Phase.IDLE or (new_day and s.phase is Phase.DONE):
             await self._set_phase(Phase.WAITING_ENTRY, "day armed")
 
     async def pause(self) -> None:
@@ -208,6 +209,118 @@ class StrategyRuntime:
                 t.exit_requested = t.exit_requested or "kill"
                 await self._start_exit(legs, "kill", OrderPurpose.KILL, kind="exit")
         await self._save()
+
+    async def recover(self) -> list[str]:
+        """Resume after a worker restart. Call after `start_day`, once the OMS store is current
+        (paper: `oms.recovery.restore_paper_book`; live: `Reconciler.run`).
+
+        Orders the dead process left in flight are settled from the store: a fill is applied, an
+        order still working is cancelled. Then:
+          entry in flight   all legs filled → IN_POSITION; some → unwind them; none → WAITING_ENTRY
+          in position       unfilled re-entry legs are dropped; unfinished leg exits re-issued;
+                            close-mode checks resume (the latest overdue check runs once)
+          exit requested    exits re-issued for every leg still open (KILL when HALTED)
+        Returns notes (also appended to the trade)."""
+        s, t = self.state, self.state.trade
+        if t is None:
+            return []
+        now = self.d.clock.now()
+        notes: list[str] = []
+        exited: list[LegState] = []
+        for lg in list(t.legs):
+            for entry in (True, False):
+                oid = lg.entry_order if entry else lg.exit_order
+                done = lg.entry_price is not None if entry else lg.exit_price is not None
+                if oid is None or done or (not entry and lg.entry_price is None):
+                    continue
+                o = await self._settle_order(oid, notes)
+                if o is None or not o.filled_qty or o.avg_price is None:
+                    continue
+                if entry and o.filled_qty != lg.qty:
+                    notes.append(f"{lg.leg_id}: entry filled {o.filled_qty} of {lg.qty}")
+                    lg.qty = o.filled_qty
+                kind = ("reentry" if t.entry_at else "entry") if entry else "exit"
+                self._apply_fill(lg, kind, o.avg_price, o.filled_qty, o.updated_at or now)
+                if not entry:
+                    exited.append(lg)
+        t.notes.extend(notes)
+        await self.d.subscribe([_ref_of(lg) for lg in t.legs if lg.is_open] + [self.ref_price_ref])
+        halted = s.phase is Phase.HALTED
+        if t.entry_at is None:  # the entry was in flight
+            filled = [lg for lg in t.legs if lg.entry_price is not None]
+            if len(filled) == len(t.legs):
+                self._on_entry_complete(t)
+                await self._save()
+            elif filled:
+                t.exit_requested = t.exit_requested or "entry_failed"
+                t.entry_at = max(lg.entry_at for lg in filled if lg.entry_at)
+                if not halted:
+                    await self._set_phase(Phase.EXITING, "restart: unwinding a partial entry")
+                await self._start_exit(filled, t.exit_requested, self._exit_purpose(), kind="exit")
+            else:
+                s.trade = None
+                nxt = Phase.WAITING_ENTRY
+                if s.phase is Phase.PAUSED:
+                    s.resume_phase = nxt
+                    await self._save()
+                elif not halted:
+                    await self._set_phase(nxt, "restart: entry never filled")
+            log.info("runtime.recovered", deployment_id=self.id, phase=s.phase, notes=notes)
+            return notes
+        t.legs = [lg for lg in t.legs if lg.entry_price is not None]
+        self._next_check = self._catch_up_check(t.entry_at, now)
+        if t.exit_requested:
+            legs = t.open_legs
+            if legs:
+                await self._start_exit(legs, t.exit_requested, self._exit_purpose(), kind="exit")
+            else:
+                await self._maybe_close_trade(now)
+        else:
+            for lg in exited:
+                await self._maybe_reenter_leg(t, lg, now)
+            by_reason: dict[str, list[LegState]] = {}
+            for lg in t.open_legs:
+                if lg.exit_reason:  # a leg exit was in flight
+                    by_reason.setdefault(lg.exit_reason, []).append(lg)
+            for reason, legs in by_reason.items():
+                await self._start_exit(legs, reason, OrderPurpose.EXIT, kind="leg_exit")
+            if not t.open_legs:
+                await self._maybe_close_trade(now)
+        await self._save()
+        log.info("runtime.recovered", deployment_id=self.id, phase=s.phase, notes=notes)
+        return notes
+
+    async def _settle_order(self, oid: str, notes: list[str]) -> ManagedOrder | None:
+        """The stored order; cancelled first if still working (its legs get re-decided)."""
+        o = await self.d.oms.store.get(oid)
+        if o is None:
+            notes.append(f"order {oid} not found")
+            return None
+        if not o.is_terminal and o.status is not OrderStatus.UNKNOWN:
+            try:
+                await self.d.oms.cancel(oid)
+            except OmsError as e:
+                notes.append(f"cancel {oid}: {e}")
+            o = await self.d.oms.store.get(oid) or o
+        if not o.is_terminal:
+            # Live: the cancel confirmation (or a fill) is still on its way; the reconciler flags a
+            # position mismatch if it fills after all.
+            notes.append(f"order {oid} still {o.status} after cancel")
+        return o
+
+    def _exit_purpose(self) -> OrderPurpose:
+        return OrderPurpose.KILL if self.state.phase is Phase.HALTED else OrderPurpose.EXIT
+
+    def _catch_up_check(self, entry_at: datetime, now: datetime) -> datetime | None:
+        """Next close-mode check after a restart: the latest one already due (run again; checks are
+        idempotent), else the first upcoming one."""
+        c = self._first_check(entry_at)
+        while c is not None:
+            n = self._advance_check(c)
+            if n is None or n > now:
+                break
+            c = n
+        return c
 
     # ================================================================== inputs
 
@@ -235,8 +348,8 @@ class StrategyRuntime:
         ):
             return
         if ref == self.ref_price_ref:
-            self._spot_hi = ltp if self._spot_hi is None else max(self._spot_hi, ltp)
-            self._spot_lo = ltp if self._spot_lo is None else min(self._spot_lo, ltp)
+            t.spot_hi = ltp if t.spot_hi is None else max(t.spot_hi, ltp)
+            t.spot_lo = ltp if t.spot_lo is None else min(t.spot_lo, ltp)
             self._underlying_check(t, ltp, ts)
         if self.spec.exits.evaluation.mode == "intrabar":
             await self._check_exits(ts, at_check=True)
@@ -327,7 +440,7 @@ class StrategyRuntime:
                     other = "bearish" if trade.direction == "bullish" else "bullish"
                     if other in conds and ev.latest(conds[other]):
                         self._trigger(t, "opposite_signal")
-            if self.spec.exits.evaluation.mode == "intrabar" and self._triggers:
+            if self.spec.exits.evaluation.mode == "intrabar" and trade.triggers:
                 await self._check_exits(t, at_check=True)
         if not self.c.is_signal_entry or s.phase is not Phase.WAITING_ENTRY:
             return
@@ -343,13 +456,17 @@ class StrategyRuntime:
     async def _time_entries(self, now: datetime) -> None:
         s = self.state
         assert s.day is not None
+        changed = False
         for when, pending_dir in sorted(s.pending_entries):
             if when <= now:
+                changed = True
                 s.pending_entries.remove((when, pending_dir))
                 await self._try_enter(when, pending_dir)
                 if s.phase is not Phase.WAITING_ENTRY:
                     return
         if self.c.is_signal_entry:
+            if changed:
+                await self._save()
             return
         for et in self.c.entry_times:
             key = f"{et:%H:%M}"
@@ -357,6 +474,7 @@ class StrategyRuntime:
             if key in s.done_entry_times or at > now:
                 continue
             s.done_entry_times.append(key)
+            changed = True
             conds = self.c.conditions
             direction: str | None = None
             if "filter" in conds or "bullish" in conds or "bearish" in conds:
@@ -371,7 +489,8 @@ class StrategyRuntime:
             await self._try_enter(at, direction)
             if s.phase is not Phase.WAITING_ENTRY:
                 return
-        await self._save()
+        if changed:  # on_time runs every second: don't write state that didn't change
+            await self._save()
 
     @staticmethod
     def _known_true(ev: ConditionEvaluator, cond: object, at: datetime) -> bool:
@@ -472,8 +591,8 @@ class StrategyRuntime:
         set_trade_levels(self.spec, t, unit)
         self._underlying_levels(t)
         s.trades_today += 1
-        self._spot_hi = self._spot_lo = t.ref_entry
-        self._triggers = []
+        t.spot_hi = t.spot_lo = t.ref_entry
+        t.triggers = []
         self._next_check = self._first_check(t.entry_at)
         s.phase = Phase.IN_POSITION if s.phase is not Phase.PAUSED else Phase.PAUSED
         log.info(
@@ -488,7 +607,8 @@ class StrategyRuntime:
     # ================================================================== exits
 
     def _trigger(self, at: datetime, reason: str) -> None:
-        self._triggers.append((at, reason))
+        if self.state.trade is not None:
+            self.state.trade.triggers.append((at, reason))
 
     def _underlying_levels(self, t: TradeState) -> None:
         us = self.spec.exits.underlying_stop
@@ -662,12 +782,12 @@ class StrategyRuntime:
         ):
             reason = "trail"
         else:
-            due = [r for tt, r in sorted(self._triggers) if t.entry_at < tt <= at]
+            due = [r for tt, r in sorted(t.triggers) if t.entry_at < tt <= at]
             if due:
                 reason = due[0]
             elif self.spec.exits.spot_move_points and t.ref_entry is not None:
                 lim = Decimal(str(self.spec.exits.spot_move_points))
-                hi, lo = self._spot_hi, self._spot_lo
+                hi, lo = t.spot_hi, t.spot_lo
                 if (hi is not None and hi - t.ref_entry >= lim) or (
                     lo is not None and t.ref_entry - lo >= lim
                 ):
@@ -678,7 +798,7 @@ class StrategyRuntime:
         if reason:
             await self._exit_all(t, reason, OrderPurpose.EXIT)
         elif at_check:
-            await self._save()
+            await self._progress_save()
 
     def _leg_trail(self, lg: LegState, px: Decimal) -> None:
         spec_leg = next((x for x in all_legs(self.spec) if x.id == lg.leg_id), None)
@@ -764,31 +884,14 @@ class StrategyRuntime:
         by_id = {lg.leg_id: lg for lg in legs}
 
         def on_fill(f: LegFill) -> None:
-            lg = by_id[f.leg_id]
-            side = (
-                (Side.BUY if lg.side > 0 else Side.SELL)
-                if entry
-                else (Side.SELL if lg.side > 0 else Side.BUY)
-            )
-            cost = self._charges(lg, side, f.price, f.qty, f.ts.astimezone(IST).date())
-            if entry:
-                lg.entry_price, lg.entry_at, lg.entry_cost = f.price, f.ts, cost
-                if kind == "reentry" and self.state.trade is not None:
-                    from app.strategy.levels import set_leg_levels
+            self._apply_fill(by_id[f.leg_id], kind, f.price, f.qty, f.ts)
 
-                    set_leg_levels(self.spec, lg)
+        async def on_placed(leg_id: str, order_id: str) -> None:
+            if entry:
+                by_id[leg_id].entry_order = order_id
             else:
-                lg.exit_price, lg.exit_at, lg.exit_cost = f.price, f.ts, cost
-                if self.state.trade is not None:
-                    self.state.trade.realised += lg.pnl(f.price)
-            log.info(
-                "runtime.fill",
-                deployment_id=self.id,
-                leg=lg.leg_id,
-                kind=kind,
-                price=str(f.price),
-                qty=f.qty,
-            )
+                by_id[leg_id].exit_order = order_id
+            await self._save()  # before the broker sees the order: a restart can always find it
 
         batch = LegBatch.build(
             orders,
@@ -800,12 +903,38 @@ class StrategyRuntime:
             mode=self.mode,
             purpose=purpose,
             on_fill=on_fill,
+            on_placed=on_placed,
         )
         b = _Batch(kind, batch, legs)
         self._batches.append(b)
         await self._save()
         await batch.start(now)
         await self._settle(b, now)
+
+    def _apply_fill(self, lg: LegState, kind: str, price: Decimal, qty: int, ts: datetime) -> None:
+        entry = kind in ("entry", "reentry")
+        side = (
+            (Side.BUY if lg.side > 0 else Side.SELL)
+            if entry
+            else (Side.SELL if lg.side > 0 else Side.BUY)
+        )
+        cost = self._charges(lg, side, price, qty, ts.astimezone(IST).date())
+        if entry:
+            lg.entry_price, lg.entry_at, lg.entry_cost = price, ts, cost
+            if kind == "reentry" and self.state.trade is not None:
+                set_leg_levels(self.spec, lg)
+        else:
+            lg.exit_price, lg.exit_at, lg.exit_cost = price, ts, cost
+            if self.state.trade is not None:
+                self.state.trade.realised += lg.pnl(price)
+        log.info(
+            "runtime.fill",
+            deployment_id=self.id,
+            leg=lg.leg_id,
+            kind=kind,
+            price=str(price),
+            qty=qty,
+        )
 
     async def _settle(self, b: _Batch, now: datetime) -> None:
         if b not in self._batches or b.batch.status is BatchStatus.WORKING:
@@ -1000,7 +1129,16 @@ class StrategyRuntime:
         self.state.phase = phase
         await self._save()
 
+    async def _progress_save(self) -> None:
+        """Trade progress (peak, MFE/MAE, trailing levels) changes on every tick: persist it at most
+        every PROGRESS_SAVE (a restart may see a peak that much older). Transitions and order ids
+        always save immediately."""
+        now = self.d.clock.now()
+        if self._saved_at is None or now - self._saved_at >= PROGRESS_SAVE:
+            await self._save()
+
     async def _save(self) -> None:
+        self._saved_at = self.d.clock.now()
         self.state.version += 1
         await self.d.store.save(self.state)
 

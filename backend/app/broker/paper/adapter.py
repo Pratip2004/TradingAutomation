@@ -8,7 +8,7 @@ can fill (the paper runtime wires the TickBus to it).
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from decimal import Decimal
 from itertools import count
@@ -182,6 +182,32 @@ class PaperBroker:
                 await self._emit(o, OrderStatus.EXPIRED)
                 n += 1
         return n
+
+    # ---------- restart ----------
+
+    def restore_fill(
+        self,
+        security_id: str,
+        segment: Segment,
+        product: Product,
+        side: Side,
+        qty: int,
+        price: Decimal,
+    ) -> None:
+        """Rebuild a position from a stored fill (paper state lives in memory; see oms.recovery)."""
+        key = (security_id, product)
+        pos = self._positions.setdefault(key, _Pos(segment=segment, product=product))
+        pos.apply(side, qty, price)
+
+    def continue_ids(self, order_ids: Iterable[str], trade_ids: Iterable[str]) -> None:
+        """Never reuse an order/trade id from before the restart (events are matched by id)."""
+
+        def last(ids: Iterable[str]) -> int:
+            nums = [int(i.rsplit("-", 1)[1]) for i in ids if i.rsplit("-", 1)[-1].isdigit()]
+            return max(nums, default=0)
+
+        self._seq = count(last(i for i in order_ids if i.startswith("PAPER-")) + 1)
+        self._trade_seq = count(last(i for i in trade_ids if i.startswith("PT-")) + 1)
 
     # ---------- reads ----------
 

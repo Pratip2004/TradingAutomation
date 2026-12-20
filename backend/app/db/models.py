@@ -1,14 +1,19 @@
-"""SQLAlchemy models. Phase 1: tokens, instruments. More tables arrive per phase (§8)."""
+"""SQLAlchemy models (§8). Phase 1: tokens, instruments. Phase 3: strategies, versions,
+deployments, runtime state, orders, order events, fills."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Date,
     DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -16,6 +21,7 @@ from sqlalchemy import (
     Text,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -69,3 +75,133 @@ class Instrument(Base):
         Index("ix_instruments_underlying_expiry", "underlying_symbol", "expiry_date"),
         Index("ix_instruments_feed", "feed_segment", "security_id"),
     )
+
+
+# ---------------------------------------------------------------- phase 3: strategies & runtime
+
+
+def _now_col() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class StrategyRecord(Base):
+    __tablename__ = "strategies"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    latest_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    created_at: Mapped[datetime] = _now_col()
+    updated_at: Mapped[datetime] = _now_col()
+
+
+class StrategyVersionRecord(Base):
+    """Immutable once written: edits create a new version (§7)."""
+
+    __tablename__ = "strategy_versions"
+
+    strategy_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("strategies.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = _now_col()
+
+
+class DeploymentRecord(Base):
+    __tablename__ = "deployments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["strategy_id", "strategy_version"],
+            ["strategy_versions.strategy_id", "strategy_versions.version"],
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    strategy_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    strategy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    mode: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    capital: Mapped[Decimal | None] = mapped_column(Numeric(18, 2))
+    risk_overrides: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _now_col()
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RuntimeStateRecord(Base):
+    __tablename__ = "runtime_state"
+
+    deployment_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("deployments.id", ondelete="CASCADE"), primary_key=True
+    )
+    phase: Mapped[str] = mapped_column(String(16), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OrderRecord(Base):
+    __tablename__ = "orders"
+    __table_args__ = (
+        Index("ix_orders_open", "status", "mode"),
+        Index("ix_orders_deployment", "deployment_id", "created_at"),
+    )
+
+    internal_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    broker_order_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    deployment_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    leg_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    mode: Mapped[str] = mapped_column(String(8), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(16), nullable=False)
+    security_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    exchange: Mapped[str] = mapped_column(String(8), nullable=False)
+    segment: Mapped[str] = mapped_column(String(16), nullable=False)
+    product: Mapped[str] = mapped_column(String(16), nullable=False)
+    side: Mapped[str] = mapped_column(String(4), nullable=False)
+    order_type: Mapped[str] = mapped_column(String(8), nullable=False)
+    intent_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    intent_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    contract: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))  # current limit price
+    filled_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    avg_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4))
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    remarks: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    reason: Mapped[str | None] = mapped_column(Text)
+    modifications: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    needs_reconcile: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    raw: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list)  # status trail
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class OrderEventRecord(Base):
+    __tablename__ = "order_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("orders.internal_id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class FillRecord(Base):
+    __tablename__ = "fills"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    order_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("orders.internal_id", ondelete="CASCADE"), index=True
+    )
+    deployment_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    leg_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    security_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[str] = mapped_column(String(4), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Numeric(18, 4), nullable=False)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    trade_id: Mapped[str | None] = mapped_column(String(64))

@@ -63,3 +63,37 @@ frames, disconnects and 513 auth rejections; Redis stream relay integration).
 
 **Acceptance (pending, needs market hours)**: run the commands in runbook "Live feed" for NIFTY spot, a
 NIFTY option and GOLDM futures. Expect `PASS` for 1m and 5m.
+
+## Phase 3 — Strategy schema, compiler & paper runtime (in progress)
+
+Steps 1–6a are committed: schema + templates, engine indicators (golden parity), conditions/compiler,
+contract/strike resolvers, PaperBroker + charges + OMS + reconciler, runtime + replay harness.
+
+**Step 6b, persistence and restart resume**
+- Tables `strategies`, `strategy_versions` (append-only), `deployments`, `runtime_state`, `orders`,
+  `order_events`, `fills` (migration `8218401e58e9`).
+- `PostgresOrderStore`, `PostgresRuntimeStateStore` (a save never overwrites a newer version), and
+  `StrategyRepository`.
+- Write-ahead order ids: the runtime saves a leg's order id before the order reaches the broker.
+- `StrategyRuntime.recover()` settles orders in flight:
+  - entry → complete it, unwind it or drop it;
+  - exit → re-issue it;
+  - close-mode checks resume.
+- `oms.recovery.restore_paper_book` rebuilds the paper book from stored fills.
+- Startup order: broker → OMS → restore (paper) → reconcile → load state → `start_day` → `recover`.
+- Write volume: trade-progress saves are throttled to one per 5 s; heartbeats no longer write unchanged state.
+- OMS re-reads the stored order after each broker call, so a synchronous event isn't overwritten.
+
+**Tests**: a crash at several points in a replay day gives the same trades as an uninterrupted run. This
+was tested for the straddle (in position, before the re-entry after a stop, and with leg re-entry) and
+for EMA futures. Covered crash points:
+- mid-entry: the filled leg is unwound;
+- after an order was written but before it was sent;
+- mid-exit: the exit is re-issued.
+
+The full crash/restart case also runs on Postgres.
+
+**Open for Phase 8 (live)**: on a live restart, an order cancelled during `recover()` can still fill
+before the cancel lands. The leg is then treated as unfilled. The reconciler flags the position
+mismatch and pauses the deployment, so nothing is auto-fixed. Phase 8 should wait for the terminal
+status before deciding that leg.

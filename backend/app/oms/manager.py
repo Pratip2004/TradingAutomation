@@ -77,7 +77,10 @@ class OrderManager:
     # ---------- commands ----------
 
     async def submit(
-        self, intent: OrderIntent, *, on_created: Callable[[ManagedOrder], None] | None = None
+        self,
+        intent: OrderIntent,
+        *,
+        on_created: Callable[[ManagedOrder], Awaitable[None]] | None = None,
     ) -> ManagedOrder:
         if intent.mode != self._adapter.mode:
             raise OmsError(f"{intent.mode} intent sent to a {self._adapter.mode} OMS")
@@ -94,7 +97,7 @@ class OrderManager:
         )
         await self.store.add(order)
         if on_created is not None:
-            on_created(order)
+            await on_created(order)  # write-ahead: the caller records the id before the broker call
         decision = await self.risk.check(intent)
         if not decision.ok:
             order.status, order.reason = OrderStatus.REJECTED, f"risk: {decision.reason}"
@@ -128,16 +131,20 @@ class OrderManager:
         try:
             ack = await self._adapter.place_order(req)
         except BrokerRejection as e:
+            order = await self._reload(order)
             order.status, order.reason = OrderStatus.REJECTED, str(e)
             await self._changed(order, None)
             return order
         except BrokerAmbiguous as e:
+            order = await self._reload(order)
             # Rule 5: never retry; the reconciler resolves it from the order book.
             order.broker_order_id = order.broker_order_id or e.broker_order_id
             order.status, order.needs_reconcile, order.reason = OrderStatus.UNKNOWN, True, str(e)
             await self._changed(order, None)
             log.warning("oms.ambiguous", order_id=iid, broker_order_id=e.broker_order_id)
             return order
+        # Events may already have landed (paper fills synchronously): build on the stored copy.
+        order = await self._reload(order)
         order.broker_order_id = ack.broker_order_id
         if can_transition(order.status, ack.status):
             order.status = ack.status
@@ -158,6 +165,7 @@ class OrderManager:
             )
         except BrokerRejection as e:
             raise OmsError(f"modify rejected: {e}") from e
+        o = await self._reload(o)
         o.modifications += 1
         o.limit_price, o.qty = limit_price, qty or o.qty
         await self._changed(o, None)
@@ -235,6 +243,10 @@ class OrderManager:
         if o.is_terminal or o.broker_order_id is None:
             raise OmsError(f"{internal_id} isn't working ({o.status})")
         return o
+
+    async def _reload(self, o: ManagedOrder) -> ManagedOrder:
+        """The stored copy of `o` (stores may hand out fresh objects; events update the store)."""
+        return await self.store.get(o.internal_id) or o
 
     async def _changed(self, o: ManagedOrder, ev: OrderEvent | None) -> None:
         o.updated_at = ev.ts if ev else self.clock.now()

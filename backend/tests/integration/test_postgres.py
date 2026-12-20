@@ -3,52 +3,20 @@ Skipped when Postgres is unreachable. Never touches the broker."""
 
 from __future__ import annotations
 
-import os
-from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.broker.indstocks.token_store import PostgresTokenStore, StoredToken
 from app.core.crypto import SecretCipher
 from app.core.enums import InstrumentSource
-from app.db.base import Base
 from app.db.models import Instrument, TokenRecord
 from app.instruments.parsing import parse_instruments_csv
 from app.instruments.repository import PostgresInstrumentRepository
 from tests.conftest import fixture_text
-
-ADMIN_URL = os.environ.get(
-    "TEST_DATABASE_ADMIN_URL", "postgresql+asyncpg://indalgo:indalgo@localhost:5433/postgres"
-)
-TEST_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+asyncpg://indalgo:indalgo@localhost:5433/indalgo_test"
-)
-
-
-@pytest.fixture
-async def sessions() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    admin = create_async_engine(ADMIN_URL, isolation_level="AUTOCOMMIT")
-    try:
-        async with admin.connect() as conn:
-            exists = await conn.scalar(
-                text("SELECT 1 FROM pg_database WHERE datname = 'indalgo_test'")
-            )
-            if not exists:
-                await conn.execute(text("CREATE DATABASE indalgo_test"))
-    except OSError as e:
-        pytest.skip(f"postgres unavailable: {e}")
-    finally:
-        await admin.dispose()
-    engine = create_async_engine(TEST_URL)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-    yield async_sessionmaker(engine, expire_on_commit=False)
-    await engine.dispose()
 
 
 async def test_instrument_upsert_and_prune(sessions: async_sessionmaker[AsyncSession]) -> None:

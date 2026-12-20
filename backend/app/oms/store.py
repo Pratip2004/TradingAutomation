@@ -1,5 +1,4 @@
-"""Order persistence. In-memory now; the Postgres store (orders/order_events/fills) implements
-the same protocol with the runtime persistence step."""
+"""Order persistence protocol + the in-memory store (tests, replays). Postgres: `oms.pg_store`."""
 
 from __future__ import annotations
 
@@ -23,6 +22,8 @@ class OrderStore(Protocol):
     async def by_remarks(self, remarks: str) -> ManagedOrder | None: ...
 
     async def non_terminal(self) -> list[ManagedOrder]: ...
+
+    async def list_orders(self, deployment_id: str | None = None) -> list[ManagedOrder]: ...
 
     async def fills(self, deployment_id: str | None = None) -> list[Fill]: ...
 
@@ -55,6 +56,13 @@ class InMemoryOrderStore:
 
     async def non_terminal(self) -> list[ManagedOrder]:
         return [o for o in self.orders.values() if not o.is_terminal]
+
+    async def list_orders(self, deployment_id: str | None = None) -> list[ManagedOrder]:
+        return [
+            o
+            for o in self.orders.values()
+            if deployment_id is None or o.intent.deployment_id == deployment_id
+        ]
 
     async def fills(self, deployment_id: str | None = None) -> list[Fill]:
         return [f for f in self._fills if deployment_id is None or f.deployment_id == deployment_id]

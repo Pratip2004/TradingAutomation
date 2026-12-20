@@ -96,6 +96,10 @@ class TradeState(_S):
     u_target: Decimal | None = None
     u_best: Decimal | None = None
     exit_requested: str | None = None
+    # underlying extremes since entry (spot-move exit) and pending signal/underlying triggers
+    spot_hi: Decimal | None = None
+    spot_lo: Decimal | None = None
+    triggers: list[tuple[datetime, str]] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
     @property

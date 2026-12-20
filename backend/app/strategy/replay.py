@@ -75,7 +75,12 @@ class ReplayHarness:
             rows[ts] = (cols[0][i], cols[1][i], cols[2][i], cols[3][i], float(vol.iloc[i] or 0))
         self._cache[ref] = rows
 
-    async def run_day(self, day: date) -> None:
+    async def run_day(
+        self, day: date, *, until: datetime | None = None, resume_at: datetime | None = None
+    ) -> None:
+        """Replay `day`. `until`: stop before that minute (a crash/restart point; day orders are
+        left working). `resume_at`: continue a day from that minute with a runtime that was already
+        started (and recovered) — `start_day` isn't called again."""
         rt = self.runtime
         self._day = day
         self.subscribed.add(rt.signal_ref)
@@ -86,12 +91,15 @@ class ReplayHarness:
         if not signal:
             raise ValueError(f"no 1-minute candles for the signal instrument on {day}")
         first = min(signal)
-        self.clock.set(first)
-        await rt.start_day(day)
+        if resume_at is None:
+            self.clock.set(first)
+            await rt.start_day(day)
         session = rt.session
         end = session[1] if session else max(signal) + timedelta(minutes=1)
-        m = first
+        m = resume_at or first
         while m < end:
+            if until is not None and m >= until:
+                return
             await self._minute(m)
             m += timedelta(minutes=1)
         await self.broker.expire_day_orders()
