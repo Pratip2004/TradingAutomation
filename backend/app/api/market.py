@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from itertools import pairwise
 
@@ -13,7 +13,9 @@ from sqlalchemy import func, or_, select
 from app.api.deps import State, User
 from app.broker.indstocks.errors import IndstocksError
 from app.broker.indstocks.models import OptionLeg
-from app.core.enums import Exchange, OptionChainSegment
+from app.core.calendar import MarketCalendar
+from app.core.clock import IST
+from app.core.enums import Exchange, FeedSegment, OptionChainSegment
 from app.db.models import Instrument
 
 router = APIRouter(prefix="/api", tags=["market"])
@@ -208,3 +210,46 @@ async def option_chain(
         lot_size=lot,
         rows=[ChainRow(strike=k, ce=_leg(r.ce), pe=_leg(r.pe)) for k, r in ch.sorted_strikes()],
     )
+
+
+class MarketStatus(BaseModel):
+    exchange: str  # NSE | MCX
+    state: str  # pre_open | open | evening | closed
+    label: str
+    opens_at: datetime | None
+    closes_at: datetime | None
+
+
+@router.get("/market/status")
+async def market_status(st: State, _u: User) -> list[MarketStatus]:
+    """Session state per exchange from the exchange calendar (holidays, MCX DST/evening rules)."""
+    cal = MarketCalendar()
+    now = st.clock.now()
+    today = now.astimezone(IST).date()
+    out: list[MarketStatus] = []
+    for ex, seg in (("NSE", FeedSegment.NFO), ("MCX", FeedSegment.MCX)):
+        s = cal.session(seg, today)
+        if s is None:
+            out.append(
+                MarketStatus(
+                    exchange=ex,
+                    state="closed",
+                    label="Closed (holiday)",
+                    opens_at=None,
+                    closes_at=None,
+                )
+            )
+            continue
+        open_, close = s
+        if now < open_:
+            pre = ex == "NSE" and now >= open_ - timedelta(minutes=15)
+            state, label = ("pre_open", "Pre-open") if pre else ("closed", "Closed")
+        elif now < close:
+            evening = ex == "MCX" and now.astimezone(IST).time() >= time(17, 0)
+            state, label = ("evening", "Evening") if evening else ("open", "Open")
+        else:
+            state, label = "closed", "Closed"
+        out.append(
+            MarketStatus(exchange=ex, state=state, label=label, opens_at=open_, closes_at=close)
+        )
+    return out

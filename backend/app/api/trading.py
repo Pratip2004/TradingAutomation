@@ -29,7 +29,7 @@ class PnLOut(BaseModel):
     open_positions: int
 
 
-class KillOut(BaseModel):
+class KillStateOut(BaseModel):
     active: bool
     reason: str | None
     since: str | None
@@ -80,7 +80,7 @@ class EngineState(BaseModel):
     at: str
     day: str
     mode: str
-    kill: KillOut
+    kill: KillStateOut
     pnl: PnLBlock
     funds: FundsOut
     deployments: list[DeploymentLive]

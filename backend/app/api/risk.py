@@ -47,7 +47,7 @@ class KillEventOut(BaseModel):
     at: datetime
 
 
-class KillOut(BaseModel):
+class KillResultOut(BaseModel):
     queued: bool  # True: the worker was down; the kill is stored and applied when it starts
     result: dict[str, Any] | None = None
 
@@ -89,19 +89,19 @@ async def policies(_u: User) -> list[str]:
 
 
 @router.post("/kill")
-async def kill(body: KillIn, st: State, _u: User) -> KillOut:
+async def kill(body: KillIn, st: State, _u: User) -> KillResultOut:
     if body.confirm != "KILL":
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "type KILL to confirm")
     try:
         res = await st.commands.call("kill", {"scope": body.scope, "reason": body.reason})
-        return KillOut(queued=False, result=res)
+        return KillResultOut(queued=False, result=res)
     except WorkerUnavailable:
         # Kill beats everything: store it so the worker comes up killed.
         await st.kills.append(
             KillEvent(body.scope, True, body.reason, KillSource.MANUAL, st.clock.now())
         )
         log.error("risk.kill_queued_worker_down", scope=body.scope)
-        return KillOut(queued=True)
+        return KillResultOut(queued=True)
     except CommandError as e:
         raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
