@@ -35,6 +35,7 @@ class OrderIntent:
     mode: Mode
     purpose: OrderPurpose
     limit_price: Decimal | None = None
+    basket_id: str | None = None  # set when the risk gate approved this entry's margin as a basket
 
     @property
     def segment(self) -> Segment:

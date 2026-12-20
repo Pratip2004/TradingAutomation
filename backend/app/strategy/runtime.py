@@ -37,14 +37,14 @@ from app.broker.paper.adapter import QuoteSource
 from app.broker.paper.charges import order_charges
 from app.core.calendar import MarketCalendar
 from app.core.clock import IST, Clock, ist_combine, require_aware
-from app.core.enums import Exchange, FeedSegment, Mode, OrderStatus, Side
+from app.core.enums import Exchange, FeedSegment, Mode, OrderStatus, OrderType, Product, Side
 from app.core.logging import get_logger
 from app.indicators.compute import DAILY_TFS, TF_MINUTES, resample
 from app.instruments.contracts import Contract, ContractKind, ContractUniverse
 from app.instruments.ids import ScripRef
 from app.instruments.resolver import ChainFetcher, ExpiryResolver, ResolveError, resolve_legs
 from app.oms.manager import OmsError, OrderManager
-from app.oms.models import ManagedOrder, OrderPurpose
+from app.oms.models import ManagedOrder, OrderIntent, OrderPurpose
 from app.strategy.compiler import CompiledStrategy
 from app.strategy.conditions import ConditionEvaluator
 from app.strategy.execution import BatchStatus, LegBatch, LegFill, LegOrder
@@ -906,6 +906,15 @@ class StrategyRuntime:
                 by_id[leg_id].exit_order = order_id
             await self._save()  # before the broker sees the order: a restart can always find it
 
+        basket_id = None
+        if entry:
+            approval = await self.d.oms.risk.approve_basket(
+                [self._preview_intent(o, purpose) for o in orders]
+            )
+            if not approval.ok:
+                await self._entry_refused(kind, legs, approval.reason or "risk refused the entry")
+                return
+            basket_id = approval.basket_id
         batch = LegBatch.build(
             orders,
             hedge_first=self.spec.execution.hedge_first,
@@ -917,12 +926,41 @@ class StrategyRuntime:
             purpose=purpose,
             on_fill=on_fill,
             on_placed=on_placed,
+            basket_id=basket_id,
         )
         b = _Batch(kind, batch, legs)
         self._batches.append(b)
         await self._save()
         await batch.start(now)
         await self._settle(b, now)
+
+    def _preview_intent(self, o: LegOrder, purpose: OrderPurpose) -> OrderIntent:
+        """What the basket's order for this leg will look like (margin is priced at LTP)."""
+        return OrderIntent(
+            deployment_id=self.id,
+            leg_id=o.leg_id,
+            contract=o.contract,
+            side=o.side,
+            qty=o.qty,
+            order_type=OrderType.MARKET,
+            product=Product(self.spec.execution.product),
+            mode=self.mode,
+            purpose=purpose,
+        )
+
+    async def _entry_refused(self, kind: str, legs: list[LegState], reason: str) -> None:
+        """The risk gate refused a basket before any order: nothing to unwind."""
+        log.warning("runtime.entry_refused", deployment_id=self.id, kind=kind, reason=reason)
+        t = self.state.trade
+        if t is None:
+            return
+        t.notes.append(f"{kind} refused: {reason}")
+        if kind == "reentry":
+            t.legs = [lg for lg in t.legs if lg not in legs]
+            await self._save()
+            return
+        self.state.trade = None
+        await self._set_phase(Phase.WAITING_ENTRY, f"entry refused: {reason}")
 
     def _apply_fill(self, lg: LegState, kind: str, price: Decimal, qty: int, ts: datetime) -> None:
         entry = kind in ("entry", "reentry")
@@ -953,6 +991,8 @@ class StrategyRuntime:
         if b not in self._batches or b.batch.status is BatchStatus.WORKING:
             return
         self._batches.remove(b)
+        if b.kind in ("entry", "reentry"):
+            self.d.oms.risk.release_basket(b.batch.basket_id)
         s, t = self.state, self.state.trade
         if t is None:
             return

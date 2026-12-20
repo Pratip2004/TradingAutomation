@@ -98,7 +98,7 @@ class OrderManager:
         await self.store.add(order)
         if on_created is not None:
             await on_created(order)  # write-ahead: the caller records the id before the broker call
-        decision = await self.risk.check(intent)
+        decision = await self.risk.check(intent, order_id=iid)
         if not decision.ok:
             order.status, order.reason = OrderStatus.REJECTED, f"risk: {decision.reason}"
             await self._changed(order, None)

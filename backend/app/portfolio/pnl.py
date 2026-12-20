@@ -153,6 +153,10 @@ class PnLLedger:
             if b.net_qty and (deployment_id is None or dep == deployment_id)
         )
 
+    def positions(self) -> set[tuple[str, str]]:
+        """(deployment_id, security_id) of every open position."""
+        return {key for key, b in self._books.items() if b.net_qty}
+
     def net_qty(self, deployment_id: str, security_id: str) -> int:
         b = self._books.get((deployment_id, security_id))
         return b.net_qty if b else 0

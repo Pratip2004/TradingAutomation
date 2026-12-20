@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     hard_max_lots_per_order: int = 10
     global_max_ops: int = Field(default=8, le=9)
     margin_buffer_pct: Decimal = Decimal("10")
+    paper_virtual_funds_inr: Decimal = Decimal("500000")  # paper margin checks run against this
 
     http_timeout_s: float = 10.0
 

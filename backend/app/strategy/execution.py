@@ -79,6 +79,7 @@ class LegBatch:
     on_fill: Callable[[LegFill], None] | None = None
     # (leg_id, internal order id), awaited before the order reaches the broker
     on_placed: Callable[[str, str], Awaitable[None]] | None = None
+    basket_id: str | None = None  # the risk gate's margin approval for this entry
     status: BatchStatus = BatchStatus.WORKING
     fills: dict[str, LegFill] = field(default_factory=dict)
     failure: str | None = None
@@ -252,6 +253,7 @@ class LegBatch:
             mode=self.mode,
             purpose=self.purpose,
             limit_price=price,
+            basket_id=self.basket_id if self.is_entry else None,
         )
         w.last_priced = now
 
