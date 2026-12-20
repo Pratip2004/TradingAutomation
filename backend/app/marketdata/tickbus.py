@@ -23,7 +23,7 @@ log = get_logger(__name__)
 REDIS_LATEST_KEY = "ticks:latest"
 CHANNEL_TICK = "stream:tick"
 CHANNEL_FEED_STATUS = "stream:feed_status"
-CHANNEL_ORDER = "stream:order"
+CHANNEL_ORDER = "stream:broker_order"  # raw broker order feed; the OMS uses stream:order
 CHANNEL_CANDLE = "stream:candle"
 
 

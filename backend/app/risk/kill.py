@@ -116,9 +116,14 @@ class KillState:
     def restore(cls, events: list[KillEvent]) -> KillState:
         """Replay the event log: the last event per scope wins."""
         s = cls()
+        s.load(events)
+        return s
+
+    def load(self, events: list[KillEvent]) -> None:
+        """`restore` in place (the state object is shared by the risk gate and the switch)."""
+        self._active.clear()
         for e in sorted(events, key=lambda e: e.at):
             if e.active:
-                s._active[e.scope] = e
+                self._active[e.scope] = e
             else:
-                s._active.pop(e.scope, None)
-        return s
+                self._active.pop(e.scope, None)

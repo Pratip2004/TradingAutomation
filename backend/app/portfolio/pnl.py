@@ -80,6 +80,18 @@ class PnL:
 
 
 @dataclass(frozen=True, slots=True)
+class PositionRow:
+    deployment_id: str
+    contract: Contract
+    net_qty: int
+    avg: Decimal
+    ltp: Decimal | None
+    realised: Decimal
+    unrealised: Decimal
+    charges: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class PnLSnapshot:
     day: date
     account: PnL
@@ -152,6 +164,18 @@ class PnLLedger:
             for (dep, _sid), b in self._books.items()
             if b.net_qty and (deployment_id is None or dep == deployment_id)
         )
+
+    def rows(self, quotes: QuoteSource) -> list[PositionRow]:
+        """Every instrument traded today, per deployment (open and closed), for display."""
+        out: list[PositionRow] = []
+        for (dep, _sid), b in sorted(self._books.items()):
+            q = quotes.quote(b.contract.ref) if b.net_qty else None
+            ltp = q.ltp if q is not None else None
+            u = b.unrealised(ltp)
+            out.append(
+                PositionRow(dep, b.contract, b.net_qty, b.avg, ltp, b.realised, u, b.charges)
+            )
+        return out
 
     def open_books(self) -> list[tuple[str, Contract, int]]:
         """(deployment_id, contract, net_qty) of every open position."""

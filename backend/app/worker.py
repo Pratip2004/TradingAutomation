@@ -1,7 +1,8 @@
 """Trading runtime entrypoint (separate process).
 
-Phase 2: token + instruments jobs, market-data pipeline (price feed pool, candles, health,
-Redis mirror) and the order-update listener (log only).
+Token + instruments jobs, the market-data pipeline (price feed pool, candles, health, Redis
+mirror), the order-update listener (log only) and the trading engine (paper deployments, risk,
+kill switch), which the API drives over the Redis command channel (`app.trading.bus`).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from app.marketdata.history import CandleStore
 from app.marketdata.service import MarketDataService, parse_watchlist
 from app.marketdata.ticks import FeedMode
 from app.scheduler.jobs import build_scheduler, job_instruments, job_token
+from app.trading.wiring import EngineRunner, build_engine
 
 log = get_logger(__name__)
 
@@ -47,8 +49,15 @@ async def run() -> None:
         watch = parse_watchlist(settings.feed_watchlist)
         if watch:
             await md.watch("watchlist", watch, FeedMode.FULL)
+        runner = EngineRunner(build_engine(c, md, md.clock, md.calendar), md, c.redis)
+        engine_task = asyncio.create_task(runner.run(), name="engine")
         log.info("worker_ready", watchlist=[r.ws for r in watch])
-        await stop.wait()
+        done, _ = await asyncio.wait(
+            [engine_task, asyncio.create_task(stop.wait())], return_when=asyncio.FIRST_COMPLETED
+        )
+        if engine_task in done and engine_task.exception() is not None:
+            log.error("engine_crashed", error=repr(engine_task.exception()))
+        engine_task.cancel()
         await md.stop()
         sched.shutdown(wait=False)
         log.info("worker_stopped")
