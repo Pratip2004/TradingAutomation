@@ -230,7 +230,10 @@ TokenManager ──► IndstocksClient ──► InstrumentsService
 ### 6.4 Market data (`marketdata/`)
 - `ws_prices`: `wss://ws-prices.indstocks.com/api/v1/ws/prices` (**verify the URL against the changelog**), with `Authorization` header on the handshake.
   - Subscribe: `{"action":"subscribe","mode":"ltp|quote|depth|full","instruments":["NFO:12345"]}`. `depth` needs an integer `level > 0` or it's **silently ignored**. Indices support only `ltp`/`quote`. Prefixes: `NSE: BSE: NFO: BFO: NIDX: BIDX: MCX:`.
-  - Payload is **JSON inside a JSON string**: parse twice. In `full` mode, `ltt` is exchange time; the envelope `timestamp` is server send time. Use `ltt` for candles.
+  - Payload is **JSON inside a JSON string**: parse twice. In `full` mode, `ltt` is exchange time; the envelope `timestamp` is server send time. Use `ltt` for candles. Indices have no `full` mode, so their candles fall back to the server timestamp.
+  - The envelope `instrument` is the **bare token with no segment** (`"2885"`). A connection must never hold two instruments with the same bare token (e.g. `NSE:500325` and `BSE:500325`); the pool shards them apart.
+  - In `quote` mode, `close` is the **last traded price** (use `prev_close` for the previous close).
+  - Verified 2026-12-20: a bad token fails the handshake with **HTTP 513**. There's no subscribe ack, and no heartbeats arrive while markets are closed; protocol ping/pong works.
   - Limits: max 3 connections per user, 3,000 instruments per connection. Use a connection pool that shards subscriptions and keep one slot spare. Ignore heartbeats; send a ping every 30s.
   - Auto-reconnect with backoff and resubscribe from a desired-subscriptions set. Emit `feed_stale` if no tick arrives for N seconds during market hours. Strategies must not enter on stale data.
 - `CandleBuilder`: builds 1-minute candles from ticks (by `ltt`), aggregates to 3/5/15/30/60m etc., and persists closed candles to Parquet. At startup and for gaps, backfill from `GET /market/historical/{interval}`.
@@ -548,7 +551,7 @@ Orders 10/s (we cap at 8/s globally) · Quotes 5/s, 100k/day · Data (instrument
 
 ### 13.6 Known quirks (keep `docs/api-gotchas.md` updated)
 - Auth header has **no** `Bearer`.
-- WS payloads are double-encoded JSON.
+- WS payloads are double-encoded JSON; price-tick `instrument` is the bare token (no segment); WS handshake auth failure = HTTP 513.
 - `depth` mode without `level` is silently ignored.
 - Historical over-range returns the max window silently.
 - MARKET reads back as LIMIT.

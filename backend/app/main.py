@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy import text
 
+from app.api.stream import build_router
 from app.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import make_engine
@@ -28,6 +29,7 @@ def create_app() -> FastAPI:
         await engine.dispose()
 
     app = FastAPI(title="IndAlgo", version="0.1.0", lifespan=lifespan)
+    app.include_router(build_router(redis))
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

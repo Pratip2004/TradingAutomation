@@ -37,6 +37,10 @@ app.add_typer(token_app, name="token")
 app.add_typer(instruments_app, name="instruments")
 app.add_typer(account_app, name="account")
 app.add_typer(market_app, name="market")
+feed_app = typer.Typer(no_args_is_help=True, help="Live price feed (read-only)")
+app.add_typer(feed_app, name="feed")
+
+LIVE_CHECK_DIR = "live_check"
 
 
 def _run[T](fn: Callable[[Container], Awaitable[T]]) -> T:
@@ -333,3 +337,140 @@ def backfill(
 
 if __name__ == "__main__":
     app()
+
+
+# ------------------------------------------------------------------ feed
+
+
+@feed_app.command("watch")
+def feed_watch(
+    codes: Annotated[list[str], typer.Argument(help="e.g. NIDX:40000001 NFO:59306 MCX:578779")],
+    minutes: Annotated[float, typer.Option(help="How long to run")] = 30.0,
+    mode: Annotated[str, typer.Option(help="ltp | quote | full")] = "full",
+    show_ticks: Annotated[bool, typer.Option(help="Print every tick")] = False,
+) -> None:
+    """Stream live ticks, build candles and store them under data/live_check (pure live, no
+    REST gap-fill) so `feed compare` can check them against REST history."""
+    import time as _time
+
+    from app.marketdata.history import CandleStore
+    from app.marketdata.service import MarketDataService
+    from app.marketdata.ticks import FeedMode
+
+    refs = [ScripRef.parse(c) for c in codes]
+    fmode = FeedMode(mode)
+
+    async def go(c: Container) -> None:
+        md = MarketDataService(
+            settings=c.settings,
+            client=c.client,
+            token_provider=c.tokens.get_token,
+            on_auth_failure=c.tokens.handle_rejection,
+            redis=None,
+            store=CandleStore(c.settings.data_dir / LIVE_CHECK_DIR),
+            enable_order_feed=False,
+            gap_fill=False,
+        )
+
+        def on_bar(b: Any) -> None:
+            typer.echo(
+                f"BAR {b.interval.value:9s} {b.ref.ws:16s} {to_ist(b.start):%H:%M} "
+                f"O={b.open} H={b.high} L={b.low} C={b.close} V={b.volume} ticks={b.ticks}"
+            )
+
+        md.add_bar_listener(on_bar)
+        q = md.bus.subscribe("cli")
+        await md.start()
+        await md.watch("cli", refs, fmode)
+        end = _time.monotonic() + minutes * 60
+        last_report = _time.monotonic()
+        counts: dict[str, int] = {}
+        try:
+            while _time.monotonic() < end:
+                try:
+                    t = await asyncio.wait_for(q.get(), 1.0)
+                except TimeoutError:
+                    t = None
+                if t is not None:
+                    counts[t.ref.ws] = counts.get(t.ref.ws, 0) + 1
+                    if show_ticks:
+                        typer.echo(
+                            f"tick {t.ref.ws:16s} {to_ist(t.ts):%H:%M:%S} ltp={t.ltp} "
+                            f"vol={t.volume} exch_ts={t.ts_is_exchange}"
+                        )
+                if _time.monotonic() - last_report >= 30:
+                    last_report = _time.monotonic()
+                    st = md.health.evaluate(
+                        md.clock.now(), [x.conn_id for x in md.pool.connections]
+                    )
+                    typer.echo(
+                        f"-- feed={st['overall']} ticks={counts} late={md.builder.late_ticks}"
+                    )
+        finally:
+            await md.stop()
+        typer.echo(f"done: ticks={counts} bars_written={md.persister.written}")
+
+    _run(go)
+
+
+@feed_app.command("compare")
+def feed_compare(
+    code: Annotated[str, typer.Argument(help="Scrip code, e.g. NIDX:40000001")],
+    interval: CandleInterval,
+    day: Annotated[str, typer.Argument(help="YYYY-MM-DD (IST)")],
+    tolerance_pct: Annotated[float, typer.Option(help="OHLC tolerance, % of price")] = 0.05,
+) -> None:
+    """Compare live-built candles (data/live_check) against REST historical candles."""
+    from app.marketdata.history import CandleStore
+
+    ref = ScripRef.parse(code)
+    d = _parse_day(day)
+
+    async def go(c: Container) -> None:
+        live = {
+            int(x.ts.timestamp()): x
+            for x in CandleStore(c.settings.data_dir / LIVE_CHECK_DIR).read(ref, interval, d, d)
+        }
+        if not live:
+            raise ValueError(f"no live candles stored for {ref.ws} {interval.value} on {d}")
+        res = await c.client.get_historical(
+            [ref], interval, ist_combine(d, time(0, 0)), ist_combine(d + timedelta(days=1), time(0))
+        )
+        series = res.data.get(ref.rest)
+        rest = {x.ts: x for x in ((series.candles if series else None) or [])}
+        keys = sorted(set(live) & set(rest))
+        if len(keys) > 2:
+            keys = keys[1:-1]  # first bar may be partial (joined mid-bar); last may be in progress
+        tol = Decimal(str(tolerance_pct)) / 100
+        bad = 0
+        max_rel = Decimal(0)
+        for k in keys:
+            lv, rv = live[k], rest[k]
+            pairs = [
+                ("O", lv.open, rv.o),
+                ("H", lv.high, rv.h),
+                ("L", lv.low, rv.l),
+                ("C", lv.close, rv.c),
+            ]
+            diffs = []
+            for name, a, b in pairs:
+                rel = abs(a - b) / b if b else Decimal(0)
+                max_rel = max(max_rel, rel)
+                if rel > tol:
+                    diffs.append(f"{name} live={a} rest={b}")
+            if diffs:
+                bad += 1
+                typer.secho(f"{to_ist(lv.ts):%H:%M} " + "; ".join(diffs), fg=typer.colors.YELLOW)
+        live_only = sorted(set(live) - set(rest))
+        rest_only = [k for k in sorted(set(rest) - set(live)) if min(live) <= k <= max(live)]
+        typer.echo(
+            f"{ref.ws} {interval.value} {d}: compared={len(keys)} mismatched={bad} "
+            f"max_diff={float(max_rel) * 100:.4f}% live_only={len(live_only)} "
+            f"rest_only_in_window={len(rest_only)}"
+        )
+        ok = bad == 0 and len(keys) > 0
+        typer.secho("PASS" if ok else "FAIL", fg=typer.colors.GREEN if ok else typer.colors.RED)
+        if not ok:
+            raise typer.Exit(1)
+
+    _run(go)

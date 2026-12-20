@@ -31,3 +31,19 @@ uv run indalgo market expiries NIFTY --segment DERIVATIVE
 uv run indalgo market option-chain 40000001 <YYYY-MM-DD> --strikes 5
 uv run indalgo backfill NIDX_40000001 5minute 2026-12-15 2026-12-19
 ```
+
+## Live feed (Phase 2)
+- The worker subscribes `FEED_WATCHLIST` (full mode; indices auto-downgraded to quote) and builds
+  1m bars from ticks, plus `CANDLE_INTERVALS` aggregates. Closed bars go to `data/candles/...`, the
+  latest ticks to the Redis hash `ticks:latest`, and events to `stream:*` (relayed by the API at `/ws/stream`).
+- Max 3 WebSocket connections per user. The worker uses ≤2, leaving one for `indalgo feed watch`.
+- Acceptance check (market hours):
+  ```bash
+  uv run indalgo feed watch NIDX:40000001 NFO:<nifty option id> MCX:<goldm fut id> --minutes 30
+  uv run indalgo feed compare NIDX:40000001 1minute <today>
+  uv run indalgo feed compare NIDX:40000001 5minute <today>
+  uv run indalgo feed compare NFO:<id> 1minute <today>
+  uv run indalgo feed compare MCX:<id> 5minute <today>
+  ```
+  `feed watch` stores pure-live bars under `data/live_check/` (no REST gap-fill), so the comparison
+  is a genuine live-vs-REST check. The first and last bar of the window are skipped (partial).

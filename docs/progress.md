@@ -38,3 +38,28 @@
 - Zero order endpoints called.
 - Fixes from real data: dedupe of instrument ids, NULLed dummy strike/option type on futures, new
   `general_factor`/`delivery_unit` columns (migration `8e7a99ce1572`). See `api-gotchas.md` for observations.
+
+## Phase 2: Market data, 2026-12-20 (built; live acceptance pending market open)
+
+**Built**
+- `ws_prices`: connection (auth header, double-decode, bare-token resolution, protocol ping, reconnect
+  with backoff, resubscribe from desired state, gap callback, 401/403/513 → token rejection hook) and a
+  pool (≤3 connections with 1 reserved, ≤3000 per connection, bare-token collision sharding, owner-refcounted
+  subscriptions, mode merging, index full→quote, depth `level` always sent).
+- `ws_orders`: order-update listener (subscribe once, double-decode, typed `OrderUpdate`, WS/REST status →
+  `OrderStatus` mappers, reconnect → "reconcile needed" event). Log + publish only.
+- `MinuteBarBuilder` (ltt-bucketed, cumulative-volume deltas, clock close for illiquid instruments,
+  session filter, late-tick drop) and `BarAggregator` (N-min anchored at 09:15 NSE / 09:00 MCX, as REST).
+- Buffered Parquet persistence, REST `GapFiller` (start-up warm-up + reconnect gaps), `FeedHealth`
+  (session-aware ok/stale/disconnected/idle), `TickBus` (drop-oldest queues) + throttled Redis publisher
+  (≤4/s per instrument), `MarketCalendar` (NSE hours, MCX 23:30/23:55 by US DST, holidays injectable).
+- `/ws/stream` skeleton (topic subscriptions, relays `stream:*`). Worker runs the pipeline.
+- CLI: `feed watch` (pure-live capture to `data/live_check`), `feed compare` (live vs REST, tolerance %).
+
+**Gate**: ruff ✔ · mypy --strict ✔ · pytest 158 passed (incl. a fake WS server replaying double-encoded
+frames, disconnects and 513 auth rejections; Redis stream relay integration).
+
+**Smoke (markets closed)**: real feed connects and subscribes (index → quote, others full), and health shows `idle`.
+
+**Acceptance (pending, needs market hours)**: run the commands in runbook "Live feed" for NIFTY spot, a
+NIFTY option and GOLDM futures. Expect `PASS` for 1m and 5m.

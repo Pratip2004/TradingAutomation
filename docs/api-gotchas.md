@@ -58,3 +58,19 @@ marked *observed*. Add live observations here with a date.
 - Index ids: NIFTY 50 = `40000001`, BANK NIFTY = `40000003` (CSV name `BANK NIFTY`), SENSEX = `40000006`.
 - Index quotes have no `volume`. Depth L1 quantity can be `0.00` with a price present (MCX, market closed).
 - Historical: NIFTY 5minute bars run 09:15–15:25 IST (75 bars/day). MCX GOLDM 1minute bars run 09:00–23:53 IST.
+
+## WebSockets (docs 2026-12-15 + live probe 2026-12-20, markets closed)
+- A bad token fails the handshake with **HTTP 513** (undocumented). We treat 401/403/513 as token rejection.
+- No subscribe ack, no error for bad subscriptions, and **no heartbeat frames** while markets are closed.
+  Protocol-level ping/pong works, so the client uses websockets' built-in ping (30s).
+  Staleness is only judged during exchange sessions.
+- Price envelope `{"mode","instrument","timestamp","data"}`: `instrument` is the **bare token**.
+  Two refs with the same bare token are never placed on one connection.
+- `timestamp` and `ltt` are 13-digit epoch ms (inferred from examples). The parser accepts s or ms.
+- `quote` mode has no `ltp`: `close` is the last traded price. Only `full` mode has `ltt`.
+  Indices only support ltp/quote, so index candles are timed by the server send time.
+- Order-update feed: subscribe once (`{"action":"subscribe","mode":"order_update"}`, lowercase). Invalid
+  messages are silently ignored. Updates are **not replayed** after a reconnect, so reconcile via the order book.
+- **To verify at market open (Phase 2 acceptance):** frame double-encoding in practice, ltt units,
+  tick rate for indices in quote mode, whether `volume` is cumulative, how many depth levels `level=5` returns,
+  and heartbeat frames during the session.

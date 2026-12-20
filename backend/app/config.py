@@ -59,6 +59,13 @@ class Settings(BaseSettings):
 
     http_timeout_s: float = 10.0
 
+    # market data (Phase 2)
+    feed_watchlist: str = ""  # comma-separated, e.g. "NIDX:40000001,MCX:578779"
+    feed_stale_seconds: int = 30
+    ws_max_connections: int = Field(default=3, ge=1, le=3)
+    ws_reserve_connections: int = Field(default=1, ge=0, le=2)
+    candle_intervals: str = "3minute,5minute,15minute,60minute"
+
     @field_validator("backtest_engine_health_path", mode="before")
     @classmethod
     def _strip_comment(cls, v: object) -> object:
