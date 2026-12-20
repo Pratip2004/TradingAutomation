@@ -54,6 +54,9 @@ class Contract:
     lot_size: int
     tick_size: Decimal
     freeze_qty: int | None
+    # ₹ value of 1 price point per unit of qty: MCX GENERAL_FACTOR (GOLDM 0.1: quoted per 10 g,
+    # qty in grams; GOLD 100); 1 for NSE/BSE F&O (the master has 0 there)
+    multiplier: Decimal = Decimal(1)
 
     @property
     def ref(self) -> ScripRef:
@@ -93,6 +96,9 @@ def contract_from_row(row: Instrument) -> Contract | None:
         lot_size=row.lot_size,
         tick_size=row.tick_size,
         freeze_qty=row.freeze_qty,
+        multiplier=row.general_factor
+        if row.general_factor is not None and row.general_factor > 0
+        else Decimal(1),
     )
 
 

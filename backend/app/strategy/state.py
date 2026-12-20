@@ -41,6 +41,7 @@ class LegState(_S):
     lot_size: int
     tick_size: Decimal
     freeze_qty: int | None = None
+    multiplier: Decimal = Decimal(1)  # ₹ per price point per unit (Contract.multiplier)
     qty: int
     side: int  # +1 long, −1 short
     entry_order: str | None = None  # internal order ids
@@ -68,7 +69,7 @@ class LegState(_S):
 
     def pnl(self, price: Decimal) -> Decimal:
         assert self.entry_price is not None
-        return self.side * self.qty * (price - self.entry_price)
+        return self.side * self.qty * (price - self.entry_price) * self.multiplier
 
 
 class TradeState(_S):

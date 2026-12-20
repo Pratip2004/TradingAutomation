@@ -111,6 +111,7 @@ def _contract_of(lg: LegState) -> Contract:
         lot_size=lg.lot_size,
         tick_size=lg.tick_size,
         freeze_qty=lg.freeze_qty,
+        multiplier=lg.multiplier,
     )
 
 
@@ -442,16 +443,25 @@ class StrategyRuntime:
                         self._trigger(t, "opposite_signal")
             if self.spec.exits.evaluation.mode == "intrabar" and trade.triggers:
                 await self._check_exits(t, at_check=True)
-        if not self.c.is_signal_entry or s.phase is not Phase.WAITING_ENTRY:
+        if not self.c.is_signal_entry:
             return
         e = self.spec.schedule.entry
         if not (e.window_start <= f"{t.astimezone(IST):%H:%M}" <= e.last_entry):
             return
-        for label in ("signal", *DIRECTIONS):
-            cond = conds.get(label)
-            if cond is not None and ev.latest(cond):
-                await self._try_enter(t, None if label == "signal" else label)
-                return
+        hit = next(
+            (lb for lb in ("signal", *DIRECTIONS) if lb in conds and ev.latest(conds[lb])), None
+        )
+        if hit is None:
+            return
+        direction = None if hit == "signal" else hit
+        if s.phase is Phase.WAITING_ENTRY:
+            await self._try_enter(t, direction)
+        elif s.phase in (Phase.ENTERING, Phase.IN_POSITION, Phase.EXITING):
+            # Engine: a signal at the exit candle may open the next trade (close mode frees the
+            # slot at exit_at). The exit is decided after this candle's entry evaluation, so keep
+            # the latest signal; once flat, `_entry_blocked` applies the engine's free_at rule.
+            s.pending_entries = [(t, direction)]
+            await self._save()
 
     async def _time_entries(self, now: datetime) -> None:
         s = self.state
@@ -557,6 +567,7 @@ class StrategyRuntime:
                 lot_size=r.contract.lot_size,
                 tick_size=r.contract.tick_size,
                 freeze_qty=r.contract.freeze_qty,
+                multiplier=r.contract.multiplier,
                 qty=r.qty,
                 side=1 if r.action == "buy" else -1,
                 reentries_left=self._leg_reentries(spec_legs.get(r.leg_id)),
@@ -585,9 +596,10 @@ class StrategyRuntime:
         s = self.state
         t.entry_at = max(lg.entry_at for lg in t.legs if lg.entry_at)
         t.premium = sum(
-            (lg.side * lg.qty * (lg.entry_price or Decimal(0)) for lg in t.legs), Decimal(0)
+            (lg.side * lg.qty * (lg.entry_price or Decimal(0)) * lg.multiplier for lg in t.legs),
+            Decimal(0),
         )
-        unit = t.legs[0].lot_size * self.spec.lots
+        unit = t.legs[0].lot_size * self.spec.lots * t.legs[0].multiplier  # ₹ per point
         set_trade_levels(self.spec, t, unit)
         self._underlying_levels(t)
         s.trades_today += 1
@@ -706,6 +718,7 @@ class StrategyRuntime:
             qty=qty,
             on=on,
             brokerage=brokerage,
+            multiplier=lg.multiplier,
         ).total
 
     async def _check_exits(self, at: datetime, *, at_check: bool) -> None:
@@ -1048,6 +1061,7 @@ class StrategyRuntime:
             "lot_size": c.lot_size,
             "tick_size": c.tick_size,
             "freeze_qty": c.freeze_qty,
+            "multiplier": c.multiplier,
             "qty": r.qty,
         }
 

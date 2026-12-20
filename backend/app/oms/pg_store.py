@@ -31,6 +31,7 @@ def contract_to_json(c: Contract) -> dict[str, Any]:
         "lot_size": c.lot_size,
         "tick_size": str(c.tick_size),
         "freeze_qty": c.freeze_qty,
+        "multiplier": str(c.multiplier),
     }
 
 
@@ -47,6 +48,7 @@ def contract_from_json(d: dict[str, Any]) -> Contract:
         lot_size=int(d["lot_size"]),
         tick_size=Decimal(d["tick_size"]),
         freeze_qty=d["freeze_qty"],
+        multiplier=Decimal(d.get("multiplier", "1")),
     )
 
 

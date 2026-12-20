@@ -47,3 +47,26 @@ uv run indalgo backfill NIDX_40000001 5minute 2026-12-15 2026-12-19
   ```
   `feed watch` stores pure-live bars under `data/live_check/` (no REST gap-fill), so the comparison
   is a genuine live-vs-REST check. The first and last bar of the window are skipped (partial).
+
+## Paper replay (Phase 3)
+
+Replays one recorded session through the real paper stack: runtime, OMS, risk gate and PaperBroker.
+It never calls an order endpoint. Candles come from `data/candles` (Parquet). A day that isn't stored
+is backfilled from REST historical, which is read-only.
+
+```bash
+cd backend
+uv run indalgo paper replay 2026-12-18 --template nifty_920_short_straddle
+uv run indalgo paper replay 2026-12-18 --template goldm_supertrend --restart-at 15:00   # crash/restart
+uv run indalgo paper replay 2026-12-18 --spec-file my_strategy.json --lots 2 --verbose
+```
+
+- `--restart-at HH:MM` simulates a worker crash at that minute. Broker, OMS and runtime are rebuilt
+  from the stores in production order, then the day continues. The output shows the reconcile result
+  and the recovery notes.
+- Exit code 1 if any position is left open at the end of the day.
+- Limit: contracts come from the current instruments master, so only days whose contracts are still
+  listed (the current expiry cycle) can be replayed.
+- Tick model: each 1-minute candle is walked O → L/H → H/L → C over 45 s, with 8 tick-aligned prices
+  interpolated per leg. All instruments update together in each step, in a fixed order, so results
+  are deterministic.

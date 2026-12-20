@@ -66,7 +66,7 @@ class _Pos:
     segment: Segment = Segment.DERIVATIVE
     product: Product = Product.INTRADAY
 
-    def apply(self, side: Side, qty: int, price: Decimal) -> None:
+    def apply(self, side: Side, qty: int, price: Decimal, multiplier: Decimal = Decimal(1)) -> None:
         signed = qty if side is Side.BUY else -qty
         if self.net_qty == 0 or (self.net_qty > 0) == (signed > 0):  # opening / adding
             total = abs(self.net_qty) + qty
@@ -75,7 +75,7 @@ class _Pos:
             return
         closing = min(qty, abs(self.net_qty))
         direction = 1 if self.net_qty > 0 else -1
-        self.realised += (price - self.avg_price) * closing * direction
+        self.realised += (price - self.avg_price) * closing * direction * multiplier
         self.net_qty += signed
         if self.net_qty == 0:
             self.avg_price = Decimal(0)
@@ -193,11 +193,12 @@ class PaperBroker:
         side: Side,
         qty: int,
         price: Decimal,
+        multiplier: Decimal = Decimal(1),
     ) -> None:
         """Rebuild a position from a stored fill (paper state lives in memory; see oms.recovery)."""
         key = (security_id, product)
         pos = self._positions.setdefault(key, _Pos(segment=segment, product=product))
-        pos.apply(side, qty, price)
+        pos.apply(side, qty, price, multiplier)
 
     def continue_ids(self, order_ids: Iterable[str], trade_ids: Iterable[str]) -> None:
         """Never reuse an order/trade id from before the restart (events are matched by id)."""
@@ -259,7 +260,7 @@ class PaperBroker:
         o.status = OrderStatus.FILLED
         key = (o.req.security_id, o.req.product)
         pos = self._positions.setdefault(key, _Pos(segment=o.req.segment, product=o.req.product))
-        pos.apply(o.req.side, qty, price)
+        pos.apply(o.req.side, qty, price, o.contract.multiplier)
         await self._emit(
             o,
             OrderStatus.FILLED,

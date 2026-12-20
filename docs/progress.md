@@ -64,7 +64,7 @@ frames, disconnects and 513 auth rejections; Redis stream relay integration).
 **Acceptance (pending, needs market hours)**: run the commands in runbook "Live feed" for NIFTY spot, a
 NIFTY option and GOLDM futures. Expect `PASS` for 1m and 5m.
 
-## Phase 3 — Strategy schema, compiler & paper runtime (in progress)
+## Phase 3 — Strategy schema, compiler & paper runtime
 
 Steps 1–6a are committed: schema + templates, engine indicators (golden parity), conditions/compiler,
 contract/strike resolvers, PaperBroker + charges + OMS + reconciler, runtime + replay harness.
@@ -97,3 +97,42 @@ The full crash/restart case also runs on Postgres.
 before the cancel lands. The leg is then treated as unfilled. The reconciler flags the position
 mismatch and pauses the deployment, so nothing is auto-fixed. Phase 8 should wait for the terminal
 status before deciding that leg.
+
+**Step 7: paper replay and acceptance**
+- `indalgo paper replay <date>` (`app/strategy/paper_replay.py`) takes a template or spec file, plus
+  `--restart-at`, `--refresh` and `--slippage-ticks`.
+- Fixes found by replaying real data:
+  - **Contract value multiplier.** The MCX `GENERAL_FACTOR` (GOLDM 0.1, GOLD 100, CRUDEOIL 1; F&O 0 means 1)
+    now applies to leg P&L, premium, ₹ levels, charges and paper P&L. GOLDM P&L had been 10× too large.
+  - **Stop-and-reverse parity.** In close mode the signal that triggers an `opposite_signal` exit now
+    opens the next trade on the same candle, as the engine does (`free_at = exit_at`).
+  - **Replay determinism.** Each tick step is a snapshot in a fixed order. The order used to depend on
+    Python's hash seed, which changed fills.
+  - **Replay tick model.** Prices are interpolated along each candle leg, so stops fill near their
+    level rather than at the candle extreme.
+  - **Replay seeding.** A leg with no candle in its entry minute starts from its last close, the way
+    a live feed sends the last traded price.
+
+**Acceptance (real NSE/MCX data, 2026-12-17 and 2026-12-18)**
+- All six templates complete full paper days: NIFTY straddle, strangle, iron condor, ORB futures,
+  EMA-cross futures and GOLDM Supertrend.
+- Entries, exits, square-offs (NSE 15:10, MCX 23:15) and charges are correct. The book is flat at the
+  end of every run.
+- Restart mid-trade resumes correctly: 36 crash points (6 templates × 2 days × 3 times) give trades
+  identical to an uninterrupted run, with a clean reconcile and a flat book.
+- Results are identical under different `PYTHONHASHSEED` values.
+
+| Day | Template | Trades | Net |
+|---|---|---|---|
+| 12-18 | NIFTY 09:20 short straddle | 1 (CE leg stop, PE to 15:10) | ₹4,200.44 |
+| 12-18 | NIFTY EMA 9/21 futures | 2 | ₹6,570.14 |
+| 12-18 | GOLDM Supertrend | 1 (bearish, to 23:15) | ₹2,751.43 |
+| 12-17 | NIFTY EMA 9/21 futures | 4 (stop-and-reverse) | −₹8,165.80 |
+| 12-17 | GOLDM Supertrend | 2 | −₹8,207.08 |
+
+Phase 3 gate: ruff ✔ · mypy --strict ✔ · pytest 573 passed.
+
+**Carried forward**
+- Phase 4: order-value caps must use the contract multiplier.
+- Expired-contract replays need the expired-contracts endpoints.
+- Phase 8: the live-cancel race during `recover()` (see above).

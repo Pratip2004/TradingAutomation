@@ -43,9 +43,9 @@ app.add_typer(feed_app, name="feed")
 LIVE_CHECK_DIR = "live_check"
 
 
-def _run[T](fn: Callable[[Container], Awaitable[T]]) -> T:
+def _run[T](fn: Callable[[Container], Awaitable[T]], *, log_level: str | None = None) -> T:
     settings = get_settings()
-    configure_logging(settings.log_level, json=False)
+    configure_logging(log_level or settings.log_level, json=False)
 
     async def main() -> T:
         async with build_container(settings) as c:
@@ -335,10 +335,6 @@ def backfill(
     _run(go)
 
 
-if __name__ == "__main__":
-    app()
-
-
 # ------------------------------------------------------------------ feed
 
 
@@ -474,3 +470,123 @@ def feed_compare(
             raise typer.Exit(1)
 
     _run(go)
+
+
+# ------------------------------------------------------------------ paper
+
+
+paper_app = typer.Typer(no_args_is_help=True, help="Paper trading (never touches the broker)")
+app.add_typer(paper_app, name="paper")
+
+
+def _load_spec(template: str | None, spec_file: str | None, lots: int | None) -> Any:
+    from pathlib import Path
+
+    from app.strategy.schema import StrategySpec
+    from app.strategy.templates import TEMPLATES, template_spec
+
+    if (template is None) == (spec_file is None):
+        raise ValueError("pass exactly one of --template or --spec-file")
+    if template is not None:
+        if template not in TEMPLATES:
+            raise ValueError(f"unknown template {template!r}; one of: {', '.join(TEMPLATES)}")
+        spec = template_spec(template)
+    else:
+        assert spec_file is not None
+        spec = StrategySpec.model_validate_json(Path(spec_file).read_text())
+    return spec.model_copy(update={"lots": lots}) if lots else spec
+
+
+@paper_app.command("replay")
+def paper_replay(
+    day: Annotated[str, typer.Argument(help="Session to replay, YYYY-MM-DD (IST)")],
+    template: Annotated[str | None, typer.Option(help="Template id")] = None,
+    spec_file: Annotated[str | None, typer.Option(help="Strategy spec JSON file")] = None,
+    lots: Annotated[int | None, typer.Option(help="Override the strategy's lots")] = None,
+    restart_at: Annotated[
+        str | None, typer.Option(help="Simulate a worker crash/restart at HH:MM")
+    ] = None,
+    refresh: Annotated[bool, typer.Option(help="Re-download candles even if stored")] = False,
+    slippage_ticks: Annotated[int, typer.Option(help="MARKET fill slippage")] = 1,
+    verbose: Annotated[bool, typer.Option(help="Log every order and state transition")] = False,
+) -> None:
+    """Replay a recorded session through the paper stack (runtime → OMS → risk → PaperBroker).
+    Uses stored 1-minute candles, backfilling from REST historical (read-only) when missing."""
+    from app.broker.paper.fill_model import FillConfig
+    from app.strategy.paper_replay import CandleSource, PaperReplay
+
+    d = _parse_day(day)
+    spec = _load_spec(template, spec_file, lots)
+    rs = time.fromisoformat(restart_at) if restart_at else None
+
+    async def go(c: Container) -> None:
+        store = CandleStore(c.settings.data_dir)
+        candles = CandleSource(store, HistoryBackfiller(c.client, store), refresh=refresh)
+        replay = PaperReplay(
+            spec,
+            d,
+            contracts=PostgresInstrumentRepository(c.sessions),
+            candles=candles,
+            fill=FillConfig(slippage_ticks=slippage_ticks),
+        )
+        res = await replay.run(restart_at=rs)
+        _print_replay(res)
+
+    _run(go, log_level=None if verbose else "WARNING")
+
+
+def _hms(dt: datetime | None) -> str:
+    return "—" if dt is None else f"{to_ist(dt):%H:%M:%S}"
+
+
+def _print_replay(res: Any) -> None:
+    from app.strategy.paper_replay import ReplayResult
+
+    assert isinstance(res, ReplayResult)
+    typer.secho(
+        f"PAPER replay {res.spec.name} on {res.day} — signal {res.signal_ref.ws}, "
+        f"ATM ref {res.ref_price_ref.ws}, warm-up {res.warmup_minutes} min",
+        bold=True,
+    )
+    if res.restart is not None:
+        notes, report = res.restart
+        state = "clean" if report.clean else f"{len(report.issues)} issue(s)"
+        typer.echo(f"restart: reconcile {state}; recovery notes: {notes or 'none'}")
+    total_net = total_gross = total_cost = Decimal(0)
+    for t in res.trades:
+        typer.echo(
+            f"\n#{t.n} {t.direction or 'neutral'}  "
+            f"{_hms(t.entry_at)} → {_hms(t.exit_at)}  exit: {t.exit_reason}"
+        )
+        for lg in t.legs:
+            side = "BUY " if lg.side > 0 else "SELL"
+            typer.echo(
+                f"   {side} {lg.qty:>5} {lg.trading_symbol:<28} "
+                f"in {lg.entry_price if lg.entry_price is not None else '—':>10}  "
+                f"out {lg.exit_price if lg.exit_price is not None else '—':>10}  "
+                f"{lg.exit_reason or ''}"
+            )
+        cost = t.entry_cost + t.exit_cost
+        typer.echo(
+            f"   gross {format_inr(t.gross)}  charges {format_inr(cost)}  net "
+            + typer.style(
+                format_inr(t.net), fg=typer.colors.GREEN if t.net >= 0 else typer.colors.RED
+            )
+        )
+        total_net += t.net
+        total_gross += t.gross
+        total_cost += cost
+    if not res.trades:
+        typer.echo("no trades")
+    open_pos = {k: v for k, v in res.net_positions.items() if v}
+    typer.echo(
+        f"\nday: trades={len(res.trades)} orders={len(res.orders)} gross={format_inr(total_gross)} "
+        f"charges={format_inr(total_cost)} net={format_inr(total_net)} final phase={res.phase}"
+    )
+    if open_pos:
+        typer.secho(f"OPEN POSITIONS LEFT: {open_pos}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+
+
+if __name__ == "__main__":
+    app()

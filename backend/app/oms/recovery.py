@@ -30,7 +30,15 @@ async def restore_paper_book(broker: PaperBroker, store: OrderStore, now: dateti
     fills = [f for f in await store.fills() if f.internal_id in orders]
     for f in fills:
         intent = orders[f.internal_id].intent
-        broker.restore_fill(f.security_id, intent.segment, intent.product, f.side, f.qty, f.price)
+        broker.restore_fill(
+            f.security_id,
+            intent.segment,
+            intent.product,
+            f.side,
+            f.qty,
+            f.price,
+            intent.contract.multiplier,
+        )
     broker.continue_ids(
         (o.broker_order_id for o in orders.values() if o.broker_order_id),
         (f.trade_id for f in fills if f.trade_id),

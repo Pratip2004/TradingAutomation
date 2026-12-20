@@ -109,10 +109,12 @@ def order_charges(
     qty: int,
     on: date,
     brokerage: Decimal = Decimal(10),
+    multiplier: Decimal = Decimal(1),
 ) -> ChargeBreakdown:
-    """Charges for one executed order (all its fills at their average price)."""
+    """Charges for one executed order (all its fills at their average price). `multiplier`: the
+    contract's ₹ per price point per unit (MCX GENERAL_FACTOR)."""
     r = rates_on(charge_class(exchange, is_option), on)
-    turnover = price * qty
+    turnover = price * qty * multiplier
     pct = Decimal(100)
     exch = r.exchange_pct / pct * turnover
     sebi = r.sebi_pct / pct * turnover

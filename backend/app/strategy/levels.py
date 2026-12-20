@@ -1,8 +1,9 @@
 """Exit levels — the engine's `_level` / `_levels` arithmetic, in Decimal.
 
 Combined levels are ₹ of position P&L: pct = % of |net premium| (capital), rupees = ₹,
-points = points × one strategy unit's quantity (lot size × strategy lots).
-Per-leg levels become leg *prices*: pct = % of the leg's entry, rupees = ₹ / leg qty, points.
+points = points × one strategy unit's ₹ per point (lot size × strategy lots × contract multiplier).
+Per-leg levels become leg *prices*: pct = % of the leg's entry, rupees = ₹ / (leg qty × multiplier),
+points.
 Long legs: target above / stop below entry; short legs the reverse.
 """
 
@@ -16,7 +17,7 @@ from app.strategy.state import LegState, TradeState
 HUNDRED = Decimal(100)
 
 
-def level_rupees(lv: Level | None, capital: Decimal, unit_qty: int) -> Decimal | None:
+def level_rupees(lv: Level | None, capital: Decimal, unit_qty: Decimal | int) -> Decimal | None:
     if lv is None:
         return None
     v = Decimal(str(lv.value))
@@ -34,11 +35,11 @@ def leg_offset(lv: Level, leg: LegState) -> Decimal:
     if lv.unit == "pct":
         return v / HUNDRED * leg.entry_price
     if lv.unit == "rupees":
-        return v / leg.qty
+        return v / (leg.qty * leg.multiplier)
     return v
 
 
-def set_trade_levels(spec: StrategySpec, trade: TradeState, unit_qty: int) -> None:
+def set_trade_levels(spec: StrategySpec, trade: TradeState, unit_qty: Decimal | int) -> None:
     x = spec.exits
     combined: CombinedExits = x.dte_overrides.get(trade.dte, x.combined)
     cap = trade.capital

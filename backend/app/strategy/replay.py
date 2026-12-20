@@ -2,9 +2,11 @@
 OMS, risk gate and PaperBroker (same code path as live paper trading; only the clock and the data
 source differ).
 
-Each minute m, for every instrument with a candle at m, ticks are emitted along O → H/L → L/H → C
-(low first on an up-candle, high first on a down-candle) at m+0s/+15s/+30s/+45s; then the signal
-instrument's bar is closed (`on_minute_bar`) and the clock moves to m+1 (`on_time`).
+Each minute m, for every instrument with a candle at m, ticks walk O → H/L → L/H → C (low first on
+an up-candle, high first on a down-candle) between m+0s and m+45s, with `substeps` tick-aligned
+prices interpolated along each leg so stops and targets trigger near their level, not at the
+candle's extreme. Then the signal instrument's bar is closed (`on_minute_bar`) and the clock moves
+to m+1 (`on_time`).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from itertools import pairwise
 from typing import Protocol
 
 import pandas as pd
@@ -43,6 +46,7 @@ class ReplayHarness:
     bars: MinuteBars
     subscribed: set[ScripRef] = field(default_factory=set)
     after_minute: Callable[[datetime], Awaitable[None]] | None = None
+    substeps: int = 8  # interpolated ticks per leg of the O→H/L→L/H→C path
     _cache: dict[ScripRef, dict[datetime, tuple[float, float, float, float, float]]] = field(
         default_factory=dict
     )
@@ -58,13 +62,19 @@ class ReplayHarness:
                     self._seed(r)
 
     def _seed(self, ref: ScripRef) -> None:
-        """A leg subscribed mid-session gets this minute's open as its first quote (engine: fills at
-        the first 1-minute open at/after the entry)."""
+        """A leg subscribed mid-session gets a first quote: this minute's open (engine: fills at the
+        first 1-minute open at/after the entry), else the last close before it — a live feed sends
+        the last traded price on subscribe, even for a contract that hasn't traded this minute."""
         now = self.clock.now()
         minute = now.replace(second=0, microsecond=0)
-        row = self._cache.get(ref, {}).get(minute)
+        rows = self._cache.get(ref, {})
+        row = rows.get(minute)
         if row is not None:
             self.quotes.update(ref, Decimal(str(row[0])), now)
+            return
+        earlier = [t for t in rows if t < minute]
+        if earlier:
+            self.quotes.update(ref, Decimal(str(rows[max(earlier)][3])), now)
 
     async def _load(self, ref: ScripRef, day: date) -> None:
         df = await self.bars(ref, day)
@@ -104,29 +114,50 @@ class ReplayHarness:
             m += timedelta(minutes=1)
         await self.broker.expire_day_orders()
 
+    def _path(self, ref: ScripRef, row: tuple[float, float, float, float, float]) -> list[Decimal]:
+        """O → L/H → H/L → C, with `substeps` tick-aligned prices along each leg of the path."""
+        o, h, lo, c, _v = row
+        pts = (o, lo, h, c) if c >= o else (o, h, lo, c)
+        contract = self.broker.contracts(ref.segment, ref.security_id)
+        tick = contract.tick_size if contract is not None else Decimal("0.05")
+        out = [Decimal(str(pts[0]))]
+        for a, b in pairwise(pts):
+            da, db = Decimal(str(a)), Decimal(str(b))
+            for k in range(1, self.substeps):
+                px = da + (db - da) * k / self.substeps
+                out.append((px / tick).quantize(Decimal(1)) * tick)
+            out.append(db)
+        return out
+
+    @staticmethod
+    def _ordered(refs: set[ScripRef]) -> list[ScripRef]:
+        return sorted(refs, key=lambda r: (r.segment.value, r.security_id))
+
     async def _minute(self, m: datetime) -> None:
         rt = self.runtime
-        paths = {}
-        for ref in list(self.subscribed):
+        paths: dict[ScripRef, list[Decimal]] = {}
+        for ref in self._ordered(self.subscribed):
             row = self._cache.get(ref, {}).get(m)
             if row is not None:
-                o, h, lo, c, _v = row
-                paths[ref] = (o, lo, h, c) if c >= o else (o, h, lo, c)
-        for k, off in enumerate(TICK_OFFSETS):
-            ts = m + timedelta(seconds=off)
+                paths[ref] = self._path(ref, row)
+        steps = 1 + 3 * self.substeps
+        span = TICK_OFFSETS[-1]
+        for k in range(steps):
+            ts = m + timedelta(seconds=span * k / (steps - 1))
             self.clock.set(ts)
-            for ref, path in paths.items():
-                px = Decimal(str(path[k]))
-                q = self.quotes.update(ref, px, ts)
+            # One snapshot per step, in a fixed order: every quote first, then resting orders fill,
+            # then the runtime sees the ticks (independent of set order / hash seed).
+            step = [(ref, self.quotes.update(ref, path[k], ts)) for ref, path in paths.items()]
+            for ref, q in step:
                 await self.broker.on_quote(ref, q)
-                await rt.on_tick(ref, px, ts)
+            for ref, q in step:
+                await rt.on_tick(ref, q.ltp, ts)
             await rt.on_time(ts)
             # instruments subscribed during this minute (entry legs) tick from the next step
-            for ref in self.subscribed - set(paths):
+            for ref in self._ordered(self.subscribed - set(paths)):
                 row = self._cache.get(ref, {}).get(m)
                 if row is not None:
-                    o, h, lo, c, _v = row
-                    paths[ref] = (o, lo, h, c) if c >= o else (o, h, lo, c)
+                    paths[ref] = self._path(ref, row)
         nxt = m + timedelta(minutes=1)
         self.clock.set(nxt)  # the candle is closed (and acted on) at m+1
         sig = self._cache.get(rt.signal_ref, {}).get(m)

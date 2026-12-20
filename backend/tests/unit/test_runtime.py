@@ -344,3 +344,26 @@ async def test_weekday_filter(weekday: list[int]) -> None:
     env = Env(_spec("nifty_920_short_straddle", schedule__weekdays=weekday), spot_path(flat))
     await env.run()
     assert env.trades == [] and env.rt.state.phase is Phase.DONE
+
+
+def zigzag(i: int) -> float:  # down, up, down: EMA crosses both ways
+    return (
+        24300 - 2.5 * i
+        if i < 120
+        else 24000 + 2.5 * (i - 120)
+        if i < 240
+        else 24300 - 2.5 * (i - 240)
+    )
+
+
+async def test_opposite_signal_exit_reverses_on_the_same_candle() -> None:
+    """Engine parity (close mode: free_at = exit_at): the signal that closes a trade as
+    `opposite_signal` also opens the next one at that candle."""
+    env = Env(template_spec("nifty_ema_cross_futures"), spot_path(zigzag),
+              history=_history(lambda i: 24300.0))  # fmt: skip
+    await env.run()
+    pairs = list(zip(env.trades, env.trades[1:], strict=False))
+    reversals = [(a, b) for a, b in pairs if a.exit_reason == "opposite_signal"]
+    assert reversals, [(t.direction, t.entry_at, t.exit_reason) for t in env.trades]
+    for a, b in reversals:
+        assert b.entry_at == a.exit_at and b.direction != a.direction
