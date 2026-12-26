@@ -49,6 +49,7 @@ class StrategyOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     spec: dict[str, Any]
+    backtest_blockers: list[str] = []  # latest version; empty → the engine can run it
 
 
 class VersionOut(BaseModel):
@@ -81,6 +82,7 @@ def _out(x: StrategySummary) -> StrategyOut:
         created_at=x.created_at,
         updated_at=x.updated_at,
         spec=x.spec.model_dump(mode="json"),
+        backtest_blockers=backtestability(x.spec),
     )
 
 

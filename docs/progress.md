@@ -302,3 +302,52 @@ sent.
 1. Create the bot and run `indalgo telegram setup` / `whoami`.
 2. Run `indalgo mcp key` and add the server to Claude.
 3. Run a paper day controlled from Telegram during market hours.
+
+## Phase 7: Backtest bridge (2026-12-26)
+
+**Decisions** (with the user): the API watches submitted jobs and keeps the **full** engine result
+in Postgres; saved versions and unsaved builder drafts can both be backtested; parameter sweeps and
+walk-forward are left for later.
+
+**Built**
+- `backtest_bridge/client.py`: HTTP client for the engine (`GET /`, `POST /strategies/run`,
+  `GET /options/jobs/{id}`, `GET /strategies/data-check`). Errors map to unreachable, rejected
+  (the engine's 422 detail) or job lost (404 after an engine restart). Engine code is never
+  imported.
+- `backtest_bridge/service.py`: backtestability check → date checks (to ≤ today, ≤ 3 years) →
+  translate → submit → store. The watcher in the API lifespan polls active rows from Postgres every
+  3 s, so it resumes after an API restart:
+  - running → progress;
+  - done → full result plus a headline summary;
+  - engine error → `error`; job unknown → `lost`;
+  - engine down → keeps waiting (gives up after 6 h).
+  - Done, failed and lost runs send an alert through the Phase 6 outbox.
+- `backtest_requests` table (migration `4088cff033ec`): IndAlgo spec snapshot, the exact engine
+  spec sent, job and run ids, progress, summary and result.
+- API:
+  - `GET /api/backtest/health` (2 s timeout, cached 10 s; `?fresh=true`);
+  - `POST /api/backtest/run` (`strategy_id` [+ version] or `spec`);
+  - `GET /api/backtest`, `GET`/`DELETE /api/backtest/{id}`, `GET /api/backtest/data-check`;
+  - `StrategyOut.backtest_blockers`.
+- Web:
+  - **Backtest button** on the Strategies list, strategy detail and builder Review step. It is
+    disabled with the reason when the engine is unreachable (polled every 30 s) or the spec can't
+    be backtested (GOLDM/MCX, futures-priced ATM, per-leg trail or re-entry). It opens a period
+    picker with presets and a cache check that shows how many days the engine fetches from Breeze.
+  - **Backtests** page: list with progress and headline numbers.
+  - **Run** page: metrics, equity curve, exit reasons, monthly and weekday breakdowns, trades with
+    legs, the spec drawer (sent vs snapshot) and "Run again".
+  - Strategy detail shows its backtests.
+  - Settings → Backtest engine: reachability, Breeze status, URL, "Test connection".
+
+**Tests:**
+- translator golden test: every NIFTY template's engine spec matches a fixture validated by the
+  engine's own `StrategySpec` + `validate_spec`, run in its own venv with no errors, warnings or
+  dropped fields;
+- client error mapping, date checks and summary;
+- a fake-engine integration round trip (draft and saved version, running → done / lost / error,
+  engine down, refusals, alert pushed);
+- web: button states, list and run page (60 Vitest tests).
+
+**Acceptance (with the engine running):** with the engine stopped, Backtest is disabled with the
+reason. With it running, build a strategy in the builder, Backtest it, and see the result here.

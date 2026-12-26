@@ -70,8 +70,10 @@ Supertrend vertical spread, RSI reversal.
 | Result | `job.result` (also saved as a run, `GET /runs/{id}`) | `{params{spec, from_date, to_date}, metrics{net_pnl, trades, win_rate, …}, equity[{t, equity}], daily[{d, pnl}], trades[…], run_id}` |
 | Other | `GET /strategies/templates`, `GET /strategies/indicators`, `GET /strategies/data-check`, `POST /strategies/sweep` | |
 
-**Port clash:** the engine defaults to `:8000`, the same as IndAlgo's API in CLAUDE.md §17, and
-`BACKTEST_ENGINE_URL` assumes `:8100`. One of them must move.
+**Ports:** the engine keeps its default `:8000`; IndAlgo's API runs on `:8001`
+(`BACKTEST_ENGINE_URL=http://localhost:8000`). Used by `app/backtest_bridge/client.py` (Phase 7):
+`GET /`, `POST /strategies/run`, `GET /options/jobs/{id}` (404 after an engine restart),
+`GET /strategies/data-check`.
 
 ## 6. Gaps vs IndAlgo §7 (to resolve before finalising the schema)
 1. Underlyings: the engine has NIFTY/SENSEX only. IndAlgo needs BANKNIFTY and others, stock futures and MCX (GOLDM…).

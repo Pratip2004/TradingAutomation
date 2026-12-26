@@ -38,6 +38,7 @@ const FIXTURES: Record<string, unknown> = {
   "/api/broker/status": { token: { has_token: true, valid: true, expires_at: "2026-12-22T01:30:00Z", generated_at: "2026-12-21T01:35:00Z", seconds_left: 3600 }, worker_up: true, worker_heartbeat: "2026-12-21T06:00:00Z", feed: { state: "connected" }, live_trading_enabled: false, whitelisted_ip: null },
   "/api/alerts": [{ id: 7, at: "2026-12-21T04:00:00Z", level: "info", category: "fill", title: "Filled", message: "BUY NIFTY 24000 CE · 75 @ ₹120.50", deployment_id: null, sent_at: "2026-12-21T04:00:01Z", send_error: null }],
   "/api/notify/status": { notifier_up: true, telegram_active: false, telegram_configured: false, chat_count: 0, queue_length: 0, categories: { critical: true, fill: true, exit: true, deployment: true, report: false }, mcp_enabled: true, mcp_path: "/mcp/" },
+  "/api/backtest/health": { reachable: true, latency_ms: 9, engine_version: null, breeze_connected: false, error: null, url: "http://localhost:8000" },
   "/api/auth/me": { username: "admin", live_trading_enabled: false, app_env: "local" },
   "/api/market/status": [{ exchange: "NSE", state: "closed", label: "Closed", opens_at: null, closes_at: null }],
 };
@@ -81,7 +82,9 @@ describe("page smoke", () => {
     expect(screen.getByText("Regenerate token")).toBeInTheDocument();
     expect(await screen.findByText("not configured")).toBeInTheDocument();
     expect(screen.getByText("report (muted)")).toBeInTheDocument();
-  });
+    expect(await screen.findByText("reachable · 9 ms")).toBeInTheDocument();
+    expect(screen.getByText("not connected")).toBeInTheDocument();
+  }, 15_000);
 
   it("logs page lists stored alerts", async () => {
     wrap(<LogsPage />);

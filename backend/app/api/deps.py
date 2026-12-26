@@ -11,11 +11,15 @@ from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.security import CSRF_COOKIE, CSRF_HEADER, SESSION_COOKIE, LoginThrottle, read
+from app.backtest_bridge.client import EngineClient
+from app.backtest_bridge.service import BacktestService
+from app.backtest_bridge.store import BacktestStore
 from app.broker.indstocks.auth import TokenManager
 from app.broker.indstocks.client import IndstocksClient
 from app.config import Settings
 from app.core.clock import Clock
 from app.instruments.repository import PostgresInstrumentRepository
+from app.notify.outbox import Outbox
 from app.oms.pg_store import PostgresOrderStore
 from app.risk.limits import HardCaps
 from app.risk.store import PostgresKillStore, RiskLimitsRepository
@@ -39,6 +43,7 @@ class ApiState:
     limits: RiskLimitsRepository
     instruments: PostgresInstrumentRepository
     throttle: LoginThrottle
+    backtests: BacktestService
 
     @classmethod
     def build(
@@ -66,6 +71,12 @@ class ApiState:
             limits=RiskLimitsRepository(sessions, HardCaps.from_settings(settings), clock),
             instruments=PostgresInstrumentRepository(sessions),
             throttle=LoginThrottle(clock),
+            backtests=BacktestService(
+                BacktestStore(sessions, clock),
+                EngineClient(settings.backtest_engine_url, settings.backtest_engine_health_path),
+                clock,
+                notify=Outbox(redis, clock).alert,
+            ),
         )
 
 

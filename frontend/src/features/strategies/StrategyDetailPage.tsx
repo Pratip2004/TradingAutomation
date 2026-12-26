@@ -1,10 +1,10 @@
 import { Line } from "@ant-design/plots";
-import { Button, Empty, Segmented, Select, Space, Table, Tag, Tooltip, Typography } from "antd";
+import { Button, Empty, Segmented, Select, Space, Table, Tag, Typography } from "antd";
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import type { S } from "@/api/client";
-import { useDeployments, useEquityCurve, useStrategy, useStrategyVersion, useTrades } from "@/api/hooks";
+import { useBacktests, useDeployments, useEquityCurve, useStrategy, useStrategyVersion, useTrades } from "@/api/hooks";
 import { DeploymentActions } from "@/components/shared/DeploymentActions";
 import { ModeBadge } from "@/components/shared/ModeBadge";
 import { Mono } from "@/components/shared/Mono";
@@ -13,7 +13,9 @@ import { PnLText } from "@/components/shared/PnLText";
 import { QueryBoundary } from "@/components/shared/QueryBoundary";
 import { SectionCard } from "@/components/shared/SectionCard";
 import { DeploymentStatusTag, PhaseTag, SideTag } from "@/components/shared/StatusTag";
-import { formatDateTime, formatPrice, toNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatPrice, toNumber } from "@/lib/format";
+import { BacktestButton } from "@/features/backtest/BacktestButton";
+import { BacktestStatus } from "@/features/backtest/BacktestStatus";
 
 import { DeployButton } from "./DeployButton";
 import { describe } from "./specText";
@@ -76,6 +78,31 @@ function Equity({ depId }: { depId?: string }) {
   );
 }
 
+function StrategyBacktests({ strategyId }: { strategyId: string }) {
+  const q = useBacktests(strategyId);
+  const nav = useNavigate();
+  return (
+    <SectionCard title="Backtests" description="Runs of this strategy on the backtesting engine.">
+      <Table<S["BacktestOut"]>
+        size="small"
+        rowKey="id"
+        loading={q.isLoading}
+        dataSource={q.data ?? []}
+        pagination={{ pageSize: 5, hideOnSinglePage: true }}
+        onRow={(b) => ({ onClick: () => nav(`/backtest/${b.id}`), className: "cursor-pointer" })}
+        locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No backtests yet" /> }}
+        columns={[
+          { title: "Version", dataIndex: "strategy_version", render: (x: number | null) => (x ? `v${x}` : "—") },
+          { title: "Period", render: (_, b) => <Text className="text-xs">{formatDate(b.from_date)} → {formatDate(b.to_date)}</Text> },
+          { title: "Status", render: (_, b) => <BacktestStatus b={b} /> },
+          { title: "Trades", align: "right", render: (_, b) => (typeof b.summary.trades === "number" ? b.summary.trades : "—") },
+          { title: "Net P&L", align: "right", render: (_, b) => (typeof b.summary.net_pnl === "number" ? <PnLText value={b.summary.net_pnl} /> : "—") },
+        ]}
+      />
+    </SectionCard>
+  );
+}
+
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const nav = useNavigate();
@@ -113,9 +140,12 @@ export default function StrategyDetailPage() {
               extra={
                 <>
                   <Button onClick={() => nav(`/strategies/${st.data.id}/edit`)}>Edit (new version)</Button>
-                  <Tooltip title="The backtest bridge arrives in Phase 7">
-                    <Button disabled>Backtest</Button>
-                  </Tooltip>
+                  <BacktestButton
+                    source={{ strategy_id: st.data.id, version: v }}
+                    name={`${st.data.name} v${v ?? st.data.latest_version}`}
+                    underlying={st.data.underlying}
+                    blockers={st.data.backtest_blockers ?? []}
+                  />
                   <DeployButton strategy={st.data} type="primary" />
                 </>
               }
@@ -196,6 +226,7 @@ export default function StrategyDetailPage() {
                     Deploy this strategy to paper to see its runtime, trades and equity here. <Link to="/deployments">Deployments →</Link>
                   </Text>
                 )}
+                <StrategyBacktests strategyId={st.data.id} />
               </div>
             </div>
           </>

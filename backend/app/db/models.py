@@ -251,3 +251,35 @@ class AlertRecord(Base):
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     send_error: Mapped[str | None] = mapped_column(Text)
+
+
+class BacktestRequestRecord(Base):
+    """A backtest sent to the external engine (Phase 7). `spec` is the IndAlgo spec snapshot,
+    `engine_spec` exactly what was sent. The full engine result is kept once done (the engine's
+    jobs are in-memory, so IndAlgo is the durable copy). Engine numbers are analytics floats."""
+
+    __tablename__ = "backtest_requests"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    underlying: Mapped[str] = mapped_column(String(40), nullable=False)
+    strategy_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    strategy_version: Mapped[int | None] = mapped_column(Integer)
+    from_date: Mapped[date] = mapped_column(Date, nullable=False)
+    to_date: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    engine_job_id: Mapped[str | None] = mapped_column(String(64))
+    engine_run_id: Mapped[str | None] = mapped_column(String(64))
+    progress_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    progress_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error: Mapped[str | None] = mapped_column(Text)
+    spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    engine_spec: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

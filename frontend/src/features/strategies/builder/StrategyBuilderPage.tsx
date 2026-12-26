@@ -46,6 +46,7 @@ import {
 import { Mono } from "@/components/shared/Mono";
 import { PageTitle } from "@/components/shared/PageTitle";
 import { SectionCard } from "@/components/shared/SectionCard";
+import { BacktestButton } from "@/features/backtest/BacktestButton";
 
 import { DeployButton } from "../DeployButton";
 import { describe, type Condition, type Group, type LegSpec, type Level, type Operand, type Rule } from "../specText";
@@ -1119,17 +1120,12 @@ function ReviewStep({ validation, saved, onSave, saving, dirty }: { validation: 
             <Button disabled>Deploy to paper</Button>
           </Tooltip>
         )}
-        <Tooltip
-          title={
-            v?.backtest_blockers.length ? (
-              <ul className="list-disc pl-4 m-0">{v.backtest_blockers.map((b) => <li key={b}>{b}</li>)}</ul>
-            ) : (
-              "The backtest bridge arrives in Phase 7."
-            )
-          }
-        >
-          <Button disabled>Backtest</Button>
-        </Tooltip>
+        <BacktestButton
+          source={saved && !dirty ? { strategy_id: saved.id, version: saved.version } : { spec }}
+          name={String(spec.name || "Draft")}
+          underlying={String(spec.underlying ?? "")}
+          blockers={!v ? ["Checking the spec…"] : !v.ok ? ["Fix the problems above first."] : v.backtest_blockers}
+        />
       </div>
     </div>
   );

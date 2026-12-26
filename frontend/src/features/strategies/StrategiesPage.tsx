@@ -9,6 +9,7 @@ import { Mono } from "@/components/shared/Mono";
 import { PageTitle } from "@/components/shared/PageTitle";
 import { QueryBoundary } from "@/components/shared/QueryBoundary";
 import { formatDateTime } from "@/lib/format";
+import { BacktestButton } from "@/features/backtest/BacktestButton";
 
 import { DeployButton } from "./DeployButton";
 
@@ -139,11 +140,13 @@ export default function StrategiesPage() {
                         onClick={() => dup.mutate(s.id, { onSuccess: () => message.success("Duplicated") })}
                       />
                     </Tooltip>
-                    <Tooltip title="The backtest bridge arrives in Phase 7">
-                      <Button size="small" disabled>
-                        Backtest
-                      </Button>
-                    </Tooltip>
+                    <BacktestButton
+                      size="small"
+                      source={{ strategy_id: s.id }}
+                      name={s.name}
+                      underlying={s.underlying}
+                      blockers={s.backtest_blockers ?? []}
+                    />
                     <DeployButton strategy={s} />
                   </Space>
                 ),

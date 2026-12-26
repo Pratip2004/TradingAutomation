@@ -174,3 +174,19 @@ when it comes back.
 `uv run indalgo deploy list|start|pause|resume|stop|unhalt <id>` · `indalgo kill now` (type KILL)
 · `indalgo kill reset` (type RESET) · `indalgo reconcile` · `indalgo alerts list`.
 Deployment ids may be any unique fragment.
+
+## Backtests (Phase 7)
+
+1. Start your engine from its own repo (default `:8000`): `cd /root/pratip/BacktestingEngine &&
+   make run`. Check that `.env` has `BACKTEST_ENGINE_URL=http://localhost:8000` and
+   `BACKTEST_ENGINE_HEALTH_PATH=/`.
+2. Settings → Backtest engine → **Test connection**. Backtest buttons enable within about 30 s.
+3. Backtest from Strategies, a strategy page, or the builder's Review step (unsaved drafts work too).
+   Pick a period. Days the engine hasn't cached are fetched from Breeze, so Breeze must be
+   connected on the engine for those.
+4. The run opens under **Backtests**. You can close the page: the API keeps polling and stores the
+   result. If the engine restarts mid-run, the job is marked *lost*; use **Run again**.
+
+Only NIFTY and SENSEX on spot, without per-leg trail or re-entry, can be backtested. The button
+says why otherwise. Execution and sizing settings aren't sent; costs use the spec's ₹/order (₹10
+for INDstocks).

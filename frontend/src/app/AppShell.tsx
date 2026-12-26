@@ -10,6 +10,7 @@ import {
   TableOutlined,
   UnorderedListOutlined,
   WalletOutlined,
+  ExperimentOutlined,
 } from "@ant-design/icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Badge, Button, Layout, Menu, Tag, Tooltip, Typography } from "antd";
@@ -31,6 +32,7 @@ const NAV = [
   { key: "/positions", icon: <WalletOutlined />, label: "Positions" },
   { key: "/orders", icon: <UnorderedListOutlined />, label: "Orders & trades" },
   { key: "/option-chain", icon: <TableOutlined />, label: "Option chain" },
+  { key: "/backtest", icon: <ExperimentOutlined />, label: "Backtests" },
   { key: "/risk", icon: <SafetyOutlined />, label: "Risk" },
   { key: "/logs", icon: <FileSearchOutlined />, label: "Logs" },
   { key: "/settings", icon: <SettingOutlined />, label: "Settings" },

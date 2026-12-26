@@ -1,8 +1,8 @@
-import { App, Button, Descriptions, Input, Table, Tag, Typography } from "antd";
+import { App, Button, Descriptions, Table, Tag, Typography } from "antd";
 import { useState } from "react";
 
 import type { S } from "@/api/client";
-import { useBrokerStatus, useMarketStatus, useMe, useNotifyStatus, useNotifyTest, useRegenerateToken } from "@/api/hooks";
+import { useBacktestHealth, useBacktestHealthCheck, useBrokerStatus, useMarketStatus, useMe, useNotifyStatus, useNotifyTest, useRegenerateToken } from "@/api/hooks";
 import { ModeBadge } from "@/components/shared/ModeBadge";
 import { Mono } from "@/components/shared/Mono";
 import { PageTitle } from "@/components/shared/PageTitle";
@@ -157,19 +157,47 @@ function SessionsSection() {
   );
 }
 
-function ComingSection({ title, description, fields, phase }: { title: string; description: string; fields: string[]; phase: string }) {
+function BacktestSection() {
+  const h = useBacktestHealth();
+  const check = useBacktestHealthCheck();
+  const { message } = App.useApp();
+  const d = h.data;
   return (
-    <SectionCard title={title} description={description}>
-      <div className="grid grid-cols-2 gap-4">
-        {fields.map((f) => (
-          <div key={f}>
-            <Text type="secondary" className="text-xs block mb-1">
-              {f}
-            </Text>
-            <Input disabled placeholder={`Configured in ${phase}`} />
-          </div>
-        ))}
-      </div>
+    <SectionCard
+      title="Backtest engine"
+      description="Your separate backtesting server. Backtest buttons are disabled while it's unreachable (checked every 30 s)."
+      extra={
+        <Button
+          loading={check.isPending}
+          onClick={() =>
+            check.mutate(undefined, {
+              onSuccess: (x) => (x.reachable ? message.success(`Engine reachable (${x.latency_ms} ms)`) : message.error(x.error ?? "Engine unreachable")),
+            })
+          }
+        >
+          Test connection
+        </Button>
+      }
+    >
+      <QueryBoundary isLoading={h.isLoading} error={h.error} rows={2}>
+        {d && (
+          <Descriptions size="small" column={2} colon={false} styles={{ label: { color: "#71717A", width: 160 } }}>
+            <Descriptions.Item label="Engine">
+              <Ok ok={d.reachable} yes={`reachable · ${d.latency_ms} ms`} no="unreachable" />
+            </Descriptions.Item>
+            <Descriptions.Item label="Breeze (engine data)">
+              {d.breeze_connected === null ? <Text type="secondary">—</Text> : <Ok ok={d.breeze_connected} yes="connected" no="not connected" />}
+            </Descriptions.Item>
+            <Descriptions.Item label="URL">
+              <Mono>{d.url}</Mono>
+            </Descriptions.Item>
+            <Descriptions.Item label="Last error">{d.error ? <Text type="secondary" className="text-xs">{d.error}</Text> : <Text type="secondary">—</Text>}</Descriptions.Item>
+          </Descriptions>
+        )}
+      </QueryBoundary>
+      <Text type="secondary" className="text-xs block mt-3">
+        Change it with <Text code>BACKTEST_ENGINE_URL</Text> / <Text code>BACKTEST_ENGINE_HEALTH_PATH</Text> in .env and restart the API. Only NIFTY and SENSEX strategies on spot can be backtested.
+      </Text>
     </SectionCard>
   );
 }
@@ -262,7 +290,7 @@ export default function SettingsPage() {
       </QueryBoundary>
       <SessionsSection />
       <NotifySection />
-      <ComingSection title="Backtest engine" description="Your separate backtesting server; the Backtest button is disabled while it's unreachable." fields={["Engine URL", "Health path"]} phase="Phase 7" />
+      <BacktestSection />
     </div>
   );
 }

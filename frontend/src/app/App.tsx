@@ -22,6 +22,8 @@ const OptionChainPage = lazy(() => import("@/features/option-chain/OptionChainPa
 const RiskPage = lazy(() => import("@/features/risk/RiskPage"));
 const SettingsPage = lazy(() => import("@/features/settings/SettingsPage"));
 const LogsPage = lazy(() => import("@/features/logs/LogsPage"));
+const BacktestsPage = lazy(() => import("@/features/backtest/BacktestsPage"));
+const BacktestDetailPage = lazy(() => import("@/features/backtest/BacktestDetailPage"));
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -61,6 +63,8 @@ export function App() {
                   <Route path="risk" element={<RiskPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route path="logs" element={<LogsPage />} />
+                  <Route path="backtest" element={<BacktestsPage />} />
+                  <Route path="backtest/:id" element={<BacktestDetailPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Route>
               </Routes>

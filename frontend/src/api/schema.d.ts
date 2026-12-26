@@ -702,6 +702,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/backtest/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Health */
+        get: operations["health_api_backtest_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/data-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Check
+         * @description How much of the period the engine already has locally (the rest it fetches while running).
+         */
+        get: operations["data_check_api_backtest_data_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run */
+        post: operations["run_api_backtest_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Backtests */
+        get: operations["list_backtests_api_backtest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/backtest/{bt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Backtest */
+        get: operations["get_backtest_api_backtest__bt_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Backtest */
+        delete: operations["delete_backtest_api_backtest__bt_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -746,6 +835,110 @@ export interface components {
             sent_at: string | null;
             /** Send Error */
             send_error: string | null;
+        };
+        /** BacktestDetail */
+        BacktestDetail: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Name */
+            name: string;
+            /** Underlying */
+            underlying: string;
+            /** Strategy Id */
+            strategy_id: string | null;
+            /** Strategy Version */
+            strategy_version: number | null;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /** Status */
+            status: string;
+            /** Engine Run Id */
+            engine_run_id: string | null;
+            /** Progress Done */
+            progress_done: number;
+            /** Progress Total */
+            progress_total: number;
+            /** Message */
+            message: string;
+            /** Error */
+            error: string | null;
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
+            /** Spec */
+            spec: {
+                [key: string]: unknown;
+            };
+            /** Engine Spec */
+            engine_spec: {
+                [key: string]: unknown;
+            };
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** BacktestOut */
+        BacktestOut: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Name */
+            name: string;
+            /** Underlying */
+            underlying: string;
+            /** Strategy Id */
+            strategy_id: string | null;
+            /** Strategy Version */
+            strategy_version: number | null;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+            /** Status */
+            status: string;
+            /** Engine Run Id */
+            engine_run_id: string | null;
+            /** Progress Done */
+            progress_done: number;
+            /** Progress Total */
+            progress_total: number;
+            /** Message */
+            message: string;
+            /** Error */
+            error: string | null;
+            /** Summary */
+            summary: {
+                [key: string]: unknown;
+            };
         };
         /** BrokerStatus */
         BrokerStatus: {
@@ -816,6 +1009,17 @@ export interface components {
             net: string;
             /** Trades */
             trades: number;
+        };
+        /** DataCheck */
+        DataCheck: {
+            /** Underlying */
+            underlying: string;
+            /** Weekdays */
+            weekdays: number;
+            /** Spot Days */
+            spot_days: number;
+            /** Option Days */
+            option_days: number;
         };
         /** DeploymentIn */
         DeploymentIn: {
@@ -930,6 +1134,21 @@ export interface components {
             limits: {
                 [key: string]: unknown;
             };
+        };
+        /** EngineStatus */
+        EngineStatus: {
+            /** Reachable */
+            reachable: boolean;
+            /** Latency Ms */
+            latency_ms: number | null;
+            /** Engine Version */
+            engine_version: number | null;
+            /** Breeze Connected */
+            breeze_connected: boolean | null;
+            /** Error */
+            error: string | null;
+            /** Url */
+            url: string;
         };
         /** EquityPoint */
         EquityPoint: {
@@ -1316,6 +1535,30 @@ export interface components {
             /** Confirm */
             confirm: string;
         };
+        /**
+         * RunIn
+         * @description Either a saved version (strategy_id [+ version, default latest]) or a draft `spec`.
+         */
+        RunIn: {
+            /** Strategy Id */
+            strategy_id?: string | null;
+            /** Version */
+            version?: number | null;
+            /** Spec */
+            spec?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * From Date
+             * Format: date
+             */
+            from_date: string;
+            /**
+             * To Date
+             * Format: date
+             */
+            to_date: string;
+        };
         /** SpecIn */
         SpecIn: {
             /** Spec */
@@ -1361,6 +1604,11 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+            /**
+             * Backtest Blockers
+             * @default []
+             */
+            backtest_blockers: string[];
             /** Versions */
             versions: number[];
         };
@@ -1394,6 +1642,11 @@ export interface components {
             spec: {
                 [key: string]: unknown;
             };
+            /**
+             * Backtest Blockers
+             * @default []
+             */
+            backtest_blockers: string[];
         };
         /** Template */
         Template: {
@@ -2703,6 +2956,195 @@ export interface operations {
                     "application/json": {
                         [key: string]: boolean;
                     };
+                };
+            };
+        };
+    };
+    health_api_backtest_health_get: {
+        parameters: {
+            query?: {
+                fresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    data_check_api_backtest_data_check_get: {
+        parameters: {
+            query: {
+                underlying: string;
+                from_date: string;
+                to_date: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataCheck"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_api_backtest_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_backtests_api_backtest_get: {
+        parameters: {
+            query?: {
+                strategy_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_backtest_api_backtest__bt_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BacktestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_backtest_api_backtest__bt_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

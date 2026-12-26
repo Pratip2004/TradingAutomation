@@ -287,3 +287,63 @@ export function useNotifyTest() {
     },
   });
 }
+
+// ---------------------------------------------------------------- backtest (Phase 7)
+
+/** Engine reachability: polled every 30 s and shared by every Backtest button. */
+export const useBacktestHealth = () =>
+  useQuery({
+    queryKey: ["backtest-health"],
+    queryFn: () => api<S["EngineStatus"]>("/api/backtest/health"),
+    refetchInterval: 30_000,
+    staleTime: 25_000,
+  });
+
+export function useBacktestHealthCheck() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<S["EngineStatus"]>("/api/backtest/health", { query: { fresh: true } }),
+    onSuccess: (h) => qc.setQueryData(["backtest-health"], h),
+  });
+}
+
+export const useBacktests = (strategyId?: string) =>
+  useQuery({
+    queryKey: ["backtests", strategyId ?? null],
+    queryFn: () =>
+      api<S["BacktestOut"][]>("/api/backtest", { query: strategyId ? { strategy_id: strategyId } : {} }),
+    refetchInterval: (q) => ((q.state.data ?? []).some((b) => b.status === "running") ? 3_000 : 30_000),
+  });
+
+export const useBacktest = (id?: string) =>
+  useQuery({
+    queryKey: ["backtest", id],
+    queryFn: () => api<S["BacktestDetail"]>(`/api/backtest/${id}`),
+    enabled: Boolean(id),
+    refetchInterval: (q) => (q.state.data?.status === "running" ? 2_000 : false),
+  });
+
+export const useBacktestDataCheck = (p: { underlying?: string; from_date?: string; to_date?: string }) =>
+  useQuery({
+    queryKey: ["backtest-data-check", p],
+    queryFn: () => api<S["DataCheck"]>("/api/backtest/data-check", { query: p }),
+    enabled: Boolean(p.underlying && p.from_date && p.to_date),
+    retry: false,
+    staleTime: 60_000,
+  });
+
+export function useRunBacktest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: S["RunIn"]) => api<S["BacktestOut"]>("/api/backtest/run", { method: "POST", body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["backtests"] }),
+  });
+}
+
+export function useDeleteBacktest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/backtest/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["backtests"] }),
+  });
+}

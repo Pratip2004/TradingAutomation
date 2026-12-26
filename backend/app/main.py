@@ -3,6 +3,7 @@ never holds a broker adapter or places orders. Bind it to 127.0.0.1 (see docs/ru
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from fastapi import FastAPI, WebSocket
 from sqlalchemy import text
 
-from app.api import auth, broker, deployments, market, notify, risk, strategies, trading
+from app.api import auth, backtest, broker, deployments, market, notify, risk, strategies, trading
 from app.api.deps import ApiState
 from app.api.security import SESSION_COOKIE, read
 from app.api.stream import build_router
@@ -49,13 +50,26 @@ def create_app(
                 )
             else:
                 app.state.api = state
-            yield
+            # Phase 7: watch submitted backtests until the engine finishes them (resumes on
+            # restart). Tests that inject `state` drive it with poll_once() instead.
+            stop = asyncio.Event()
+            watcher = (
+                asyncio.create_task(app.state.api.backtests.run(stop), name="backtest-watch")
+                if state is None
+                else None
+            )
+            try:
+                yield
+            finally:
+                stop.set()
+                if watcher is not None:
+                    await asyncio.gather(watcher, return_exceptions=True)
 
-    app = FastAPI(title="IndAlgo", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="IndAlgo", version="0.7.0", lifespan=lifespan)
     if state is not None:
         app.state.api = state
 
-    for r in (auth, strategies, deployments, trading, risk, market, broker, notify):
+    for r in (auth, strategies, deployments, trading, risk, market, broker, notify, backtest):
         app.include_router(r.router)
 
     def authorize(ws: WebSocket) -> bool:
