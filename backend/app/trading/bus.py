@@ -23,6 +23,7 @@ from redis.asyncio import Redis
 from app.core.clock import Clock, SystemClock
 from app.core.ids import new_id
 from app.core.logging import get_logger
+from app.notify.outbox import NOTIFY_KINDS, Outbox
 
 log = get_logger(__name__)
 
@@ -50,14 +51,17 @@ def _dumps(v: Any) -> str:
 class RedisSink:
     """EngineSink on Redis."""
 
-    def __init__(self, redis: Redis) -> None:
+    def __init__(self, redis: Redis, outbox: Outbox | None = None) -> None:
         self.redis = redis
+        self.outbox = outbox or Outbox(redis)
 
     async def event(self, kind: str, payload: dict[str, Any]) -> None:
         try:
             await self.redis.publish(f"stream:{kind}", _dumps(payload))
         except Exception as e:
             log.warning("sink.event_failed", kind=kind, error=str(e))
+        if kind in NOTIFY_KINDS:  # also durably to the notifier
+            await self.outbox.push(kind, payload)
 
     async def snapshot(self, payload: dict[str, Any]) -> None:
         raw = _dumps(payload)

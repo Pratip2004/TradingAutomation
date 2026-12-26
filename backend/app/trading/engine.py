@@ -53,6 +53,8 @@ from app.strategy.state import Phase, RuntimeState
 
 log = get_logger(__name__)
 
+RECONCILE_EVERY = timedelta(seconds=60)
+
 QuoteSeeder = Callable[[list[ScripRef]], Awaitable[dict[ScripRef, Decimal]]]  # REST LTP snapshot
 CandleHistory = Callable[[ScripRef, date, int], Awaitable[pd.DataFrame]]  # bars before the day
 TodayBars = Callable[[ScripRef, date], Awaitable[pd.DataFrame]]
@@ -158,6 +160,8 @@ class TradingEngine:
         )
         self.oms.subscribe(self.switch.on_order)
         self._last_watch: datetime | None = None
+        self._last_reconcile: datetime | None = None
+        self._reconcile_issues: frozenset[str] = frozenset()
         self._last_snapshot: datetime | None = None
 
     # ================================================================ lifecycle
@@ -219,9 +223,14 @@ class TradingEngine:
             await self.d.feed.watch(dep.id, refs, FeedMode.FULL)
             await self._seed(refs)
 
+        async def events(kind: str, payload: dict[str, Any]) -> None:
+            await self.d.sink.event(
+                "trade", {"type": kind, "name": spec.name, "mode": dep.mode.value, **payload}
+            )
+
         deps = RuntimeDeps(
             self.oms, self.quotes, self.clock, self.d.calendar, self.d.states, universe_for,
-            subscribe,
+            subscribe, events=events,
         )  # fmt: skip
         rt = StrategyRuntime(
             dep.id, compiled, deps, mode=Mode.PAPER, signal_ref=signal_ref,
@@ -312,7 +321,23 @@ class TradingEngine:
             self._last_watch = now
             for res in await self.switch.watch(now):
                 await self._after_kill(res)
+        if self._last_reconcile is None or now - self._last_reconcile >= RECONCILE_EVERY:
+            await self.reconcile()
         await self.publish()
+
+    async def reconcile(self) -> dict[str, Any]:
+        """§6.8: diff our orders/positions with the broker's. Alerts when the issue set changes;
+        never places orders to "fix" anything."""
+        self._last_reconcile = self.clock.now()
+        report = await Reconciler(self.oms, clock=self.clock).run()
+        issues = frozenset(f"{i.kind.value}: {i.detail}" for i in report.issues)
+        if issues != self._reconcile_issues:
+            if issues:
+                await self._alert("critical", "Reconcile mismatch: " + "; ".join(sorted(issues)))
+            elif self._reconcile_issues:
+                await self._alert("info", "Reconcile clean again")
+            self._reconcile_issues = issues
+        return {"clean": report.clean, "updated": report.updated, "issues": sorted(issues)}
 
     async def _new_day(self, day: date) -> None:
         log.info("engine.new_day", day=str(day))

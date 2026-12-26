@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
 import pandas as pd
@@ -94,6 +94,8 @@ class RuntimeDeps:
     universe_for: Callable[[], Awaitable[ContractUniverse]]
     subscribe: Callable[[list[ScripRef]], Awaitable[None]]
     chain_for: ChainFetcher | None = None
+    # Notable moments for notifications: exit_triggered, trade_closed, phase. Never raises into us.
+    events: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
 
 
 @dataclass
@@ -847,6 +849,9 @@ class StrategyRuntime:
             if hit != "leg_target" and on_stop == "exit_all":
                 await self._exit_all(t, "leg_stop", OrderPurpose.EXIT)
                 return
+            await self._emit(
+                "exit_triggered", reason=hit, trade=t.n, legs=[lg.trading_symbol], price=str(px)
+            )
             await self._start_exit([lg], hit, OrderPurpose.EXIT, kind="leg_exit")
             if hit != "leg_target" and on_stop == "others_to_cost":
                 for other in t.legs:
@@ -934,6 +939,13 @@ class StrategyRuntime:
         )
 
     async def _exit_all(self, t: TradeState, reason: str, purpose: OrderPurpose) -> None:
+        if t.exit_requested is None:
+            await self._emit(
+                "exit_triggered",
+                reason=reason,
+                trade=t.n,
+                legs=[lg.trading_symbol for lg in t.open_legs],
+            )
         t.exit_requested = reason
         for b in list(self._batches):
             if b.kind in ("entry", "reentry"):
@@ -1104,6 +1116,10 @@ class StrategyRuntime:
             if b.batch.status is BatchStatus.DONE:
                 self._on_entry_complete(t)
                 await self._save()
+                await self._emit(
+                    "phase", from_phase=Phase.ENTERING.value, to=self.state.phase.value,
+                    why=f"trade {t.n} entered", premium=str(t.premium),
+                )  # fmt: skip
                 return
             await b.batch.abort()
             filled = [lg for lg in b.legs if lg.is_open]
@@ -1225,6 +1241,15 @@ class StrategyRuntime:
         s.day_realised += t.net
         s.closed_trades.append(t)
         s.trade = None
+        await self._emit(
+            "trade_closed",
+            trade=t.n,
+            reason=t.exit_reason,
+            direction=t.direction,
+            gross=str(t.gross),
+            net=str(t.net),
+            day_realised=str(s.day_realised),
+        )
         log.info(
             "runtime.trade_closed",
             deployment_id=self.id,
@@ -1280,12 +1305,21 @@ class StrategyRuntime:
         return need + 2 * 1000
 
     async def _set_phase(self, phase: Phase, why: str) -> None:
-        if self.state.phase is not phase:
-            log.info(
-                "runtime.phase", deployment_id=self.id, from_=self.state.phase, to=phase, why=why
-            )
+        before = self.state.phase
+        if before is not phase:
+            log.info("runtime.phase", deployment_id=self.id, from_=before, to=phase, why=why)
         self.state.phase = phase
         await self._save()
+        if before is not phase:
+            await self._emit("phase", from_phase=before.value, to=phase.value, why=why)
+
+    async def _emit(self, kind: str, **data: Any) -> None:
+        if self.d.events is None:
+            return
+        try:
+            await self.d.events(kind, {"deployment_id": self.id, **data})
+        except Exception as e:  # notifications must never break trading
+            log.warning("runtime.event_failed", deployment_id=self.id, kind=kind, error=str(e))
 
     async def _progress_save(self) -> None:
         """Trade progress (peak, MFE/MAE, trailing levels) changes on every tick: persist it at most

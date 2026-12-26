@@ -140,3 +140,37 @@ pnpm lint && pnpm typecheck && pnpm test && pnpm build
 - **Risk** page: limits are clamped to the env hard caps. Kill all needs `KILL`; resetting a scope needs
   `RESET`. Halted deployments stay halted after a reset until you un-halt each one (only allowed when
   flat).
+
+## Telegram & MCP (Phase 6)
+
+### Telegram
+1. In Telegram, ask @BotFather for `/newbot` and copy the bot token.
+2. Run `cd backend && uv run indalgo telegram setup`. It asks for the token without echoing it and
+   writes `TELEGRAM_BOT_TOKEN` to `.env`. Leave the chat ids empty for now.
+3. Send `/start` to your bot, then run `uv run indalgo telegram whoami`. It prints the chat ids that
+   have messaged the bot. Run this while the notifier is **not** running: it and polling compete
+   for updates.
+4. Run `uv run indalgo telegram setup` again with the chat id, or set `TELEGRAM_ALLOWED_CHAT_IDS`
+   (comma-separated) in `.env`.
+5. Start the notifier: `uv run python -m app.notifier`. Settings → Telegram & MCP should show
+   "active". Use "Send test alert" or `uv run indalgo alerts test`.
+
+Mute categories with `NOTIFY_FILLS`, `NOTIFY_EXITS`, `NOTIFY_DEPLOYMENTS` and `NOTIFY_REPORTS`
+(set to `false`) and restart the API and notifier. Critical alerts are always sent. Muted alerts
+are still stored and shown under Logs → Alerts.
+
+If the notifier is down, events queue in Redis (`queue:notify`, up to 10,000) and are delivered
+when it comes back.
+
+### MCP (Claude)
+1. Run `cd backend && uv run indalgo mcp key`. It writes a random `MCP_API_KEY` to `.env` and never
+   prints it. `--rotate` replaces it. Restart the API.
+2. Add the server to Claude Code, copying the key from `.env`:
+   `claude mcp add --transport http indalgo http://127.0.0.1:8001/mcp/ --header "Authorization: Bearer <key>"`
+3. Without a key the endpoint returns 503; with a wrong key, 401. MCP can only start **paper**
+   deployments. Its kill tool needs `confirm="KILL"`.
+
+### Control from the CLI
+`uv run indalgo deploy list|start|pause|resume|stop|unhalt <id>` · `indalgo kill now` (type KILL)
+· `indalgo kill reset` (type RESET) · `indalgo reconcile` · `indalgo alerts list`.
+Deployment ids may be any unique fragment.

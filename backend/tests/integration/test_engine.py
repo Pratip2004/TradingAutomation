@@ -184,6 +184,13 @@ async def test_engine_runs_a_paper_day(sessions: async_sessionmaker[AsyncSession
     (d,) = w.engine.state()["deployments"]
     assert d["phase"] == "DONE" and d["trades_today"] == 1
     assert {p["net_qty"] for p in w.engine.state()["positions"]} == {0}
+    # Phase 6: runtime moments reach the sink (→ outbox → Telegram)
+    trade = [e for k, e in w.sink.events if k == "trade"]
+    assert all(e["deployment_id"] == dep_id and e["mode"] == "PAPER" and e["name"] for e in trade)
+    (closed,) = [e for e in trade if e["type"] == "trade_closed"]
+    assert closed["trade"] == 1 and closed["reason"] and "net" in closed
+    phases = [e["to"] for e in trade if e["type"] == "phase"]
+    assert phases[-1] == "DONE" and "IN_POSITION" in phases
 
 
 async def test_engine_kill_pause_stop_and_restart(

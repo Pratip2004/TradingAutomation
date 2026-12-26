@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import FastAPI, WebSocket
 from sqlalchemy import text
 
-from app.api import auth, broker, deployments, market, risk, strategies, trading
+from app.api import auth, broker, deployments, market, notify, risk, strategies, trading
 from app.api.deps import ApiState
 from app.api.security import SESSION_COOKIE, read
 from app.api.stream import build_router
@@ -18,6 +18,7 @@ from app.config import Settings, get_settings
 from app.core.clock import Clock, SystemClock
 from app.core.container import build_container
 from app.core.logging import configure_logging
+from app.mcp.server import BearerKey, build_mcp
 
 
 def create_app(
@@ -30,9 +31,12 @@ def create_app(
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
+    mcp_http = build_mcp(lambda: app.state.api).http_app(path="/")
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
+            await stack.enter_async_context(mcp_http.lifespan(mcp_http))
             if state is None:
                 c = await stack.enter_async_context(build_container(settings))
                 app.state.api = ApiState.build(
@@ -51,7 +55,7 @@ def create_app(
     if state is not None:
         app.state.api = state
 
-    for r in (auth, strategies, deployments, trading, risk, market, broker):
+    for r in (auth, strategies, deployments, trading, risk, market, broker, notify):
         app.include_router(r.router)
 
     def authorize(ws: WebSocket) -> bool:
@@ -65,6 +69,9 @@ def create_app(
             return getattr(app.state.api.redis, name)
 
     app.include_router(build_router(_LazyRedis(), authorize))  # type: ignore[arg-type]
+
+    # MCP (streamable HTTP) for Claude: bearer MCP_API_KEY; disabled (503) while it's empty.
+    app.mount("/mcp", BearerKey(mcp_http, lambda: settings.mcp_api_key.get_secret_value()))
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:

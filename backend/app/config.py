@@ -44,7 +44,21 @@ class Settings(BaseSettings):
     admin_password_hash: SecretStr = SecretStr("")
 
     telegram_bot_token: SecretStr = SecretStr("")
-    telegram_allowed_chat_ids: str = ""
+    telegram_allowed_chat_ids: str = ""  # comma-separated; the bot ignores every other chat
+    # Optional alert categories (critical alerts always go out).
+    notify_fills: bool = True
+    notify_exits: bool = True
+    notify_deployments: bool = True
+    notify_reports: bool = True
+
+    @property
+    def telegram_chat_ids(self) -> list[int]:
+        out: list[int] = []
+        for part in self.telegram_allowed_chat_ids.replace(";", ",").split(","):
+            part = part.strip()
+            if part.lstrip("-").isdigit():
+                out.append(int(part))
+        return out
 
     backtest_engine_url: str = "http://localhost:8000"
     backtest_engine_health_path: str = "/"

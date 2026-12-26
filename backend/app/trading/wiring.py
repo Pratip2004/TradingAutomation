@@ -149,6 +149,7 @@ class EngineRunner:
                 lambda a: e.kill_reset(a.get("scope") or "account", a.get("reason") or "reset")
             ),
             "limits.reload": wrap(limits),
+            "reconcile": wrap(lambda _a: e.reconcile()),
             "state": wrap(state),
             **self.extra,  # non-engine commands (token…); they must return quickly
         }

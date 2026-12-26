@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -60,6 +61,30 @@ def _run[T](fn: Callable[[Container], Awaitable[T]], *, log_level: str | None = 
     except ValueError as e:
         typer.secho(f"Error: {e}", fg=typer.colors.RED, err=True)
         raise typer.Exit(2) from e
+
+
+def _read_env(path: Path) -> dict[str, str]:
+    lines = path.read_text().splitlines() if path.exists() else []
+    return {
+        ln.split("=", 1)[0]: ln.split("=", 1)[1]
+        for ln in lines
+        if "=" in ln and not ln.startswith("#")
+    }
+
+
+def _update_env(path: Path, values: dict[str, str]) -> None:
+    """Replace or append KEY=value lines; every other line is kept as is."""
+    lines = path.read_text().splitlines() if path.exists() else []
+    out, seen = [], set()
+    for ln in lines:
+        key = ln.split("=", 1)[0] if "=" in ln and not ln.startswith("#") else None
+        if key in values:
+            out.append(f"{key}={values[key]}")
+            seen.add(key)
+        else:
+            out.append(ln)
+    out += [f"{k}={v}" for k, v in values.items() if k not in seen]
+    path.write_text("\n".join(out) + "\n")
 
 
 def _fmt_dt(dt: datetime | None) -> str:
@@ -623,7 +648,6 @@ def auth_setup(
     """Set ADMIN_USERNAME, ADMIN_PASSWORD_HASH (argon2) and JWT_SECRET in .env. The password is
     read without echo and only its hash is written; nothing secret is printed."""
     import secrets
-    from pathlib import Path
 
     from app.api.security import hash_password
 
@@ -632,23 +656,259 @@ def auth_setup(
         typer.secho("use at least 10 characters", fg=typer.colors.RED)
         raise typer.Exit(1)
     path = Path(env_file)
-    lines = path.read_text().splitlines() if path.exists() else []
-    current = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in lines if "=" in ln}
+    current = _read_env(path)
     # single quotes: the argon2 hash contains '$' (no variable expansion in dotenv/compose)
     values = {"ADMIN_USERNAME": username, "ADMIN_PASSWORD_HASH": f"'{hash_password(password)}'"}
     if rotate_secret or not current.get("JWT_SECRET", "").strip():
         values["JWT_SECRET"] = secrets.token_hex(32)
-    out, seen = [], set()
-    for ln in lines:
-        key = ln.split("=", 1)[0] if "=" in ln and not ln.startswith("#") else None
-        if key in values:
-            out.append(f"{key}={values[key]}")
-            seen.add(key)
-        else:
-            out.append(ln)
-    out += [f"{k}={v}" for k, v in values.items() if k not in seen]
-    path.write_text("\n".join(out) + "\n")
+    _update_env(path, values)
     typer.echo(f"updated {', '.join(values)} in {path} (restart the API to apply)")
+
+
+# ---------------------------------------------------------------- Phase 6: control surfaces
+
+deploy_app = typer.Typer(no_args_is_help=True, help="Deployments (paper; live is UI-only)")
+app.add_typer(deploy_app, name="deploy")
+kill_app = typer.Typer(no_args_is_help=True, help="Kill switch")
+app.add_typer(kill_app, name="kill")
+alerts_app = typer.Typer(no_args_is_help=True, help="Stored alerts")
+app.add_typer(alerts_app, name="alerts")
+telegram_app = typer.Typer(no_args_is_help=True, help="Telegram bot setup")
+app.add_typer(telegram_app, name="telegram")
+mcp_app = typer.Typer(no_args_is_help=True, help="MCP server for Claude")
+app.add_typer(mcp_app, name="mcp")
+
+
+def _control[T](fn: Callable[[Any], Awaitable[T]]) -> T:
+    """Run `fn(ApiState)`; control refusals print in red with exit code 1."""
+    from app.api.deps import ApiState
+    from app.control import ControlError
+    from app.core.clock import SystemClock
+
+    async def go(c: Container) -> T:
+        st = ApiState.build(
+            settings=c.settings,
+            clock=SystemClock(),
+            sessions=c.sessions,
+            redis=c.redis,
+            client=None,
+            tokens=c.tokens,
+        )
+        try:
+            return await fn(st)
+        except ControlError as e:
+            typer.secho(str(e), fg=typer.colors.RED, err=True)
+            raise typer.Exit(1) from e
+
+    return _run(go, log_level="WARNING")
+
+
+@deploy_app.command("list")
+def deploy_list() -> None:
+    """Deployments with status and, if the worker runs, live phase and MTM."""
+    from app import control
+
+    async def go(st: Any) -> None:
+        live = {d["id"]: d for d in ((await control.engine_state(st)) or {}).get("deployments", [])}
+        names = {x.id: x.name for x in await st.strategies.list_strategies()}
+        for d in await st.strategies.deployments():
+            lv = live.get(d.id, {})
+            extra = f"  {lv['phase']:<14} MTM {format_inr(Decimal(lv['mtm']))}" if lv else ""
+            typer.echo(
+                f"{d.id}  {d.mode.value:<5} {d.status.value:<8} v{d.strategy_version:<3} "
+                f"{names.get(d.strategy_id, '?')}{extra}"
+            )
+
+    _control(go)
+
+
+def _action(ref: str, action: str) -> None:
+    from app import control
+
+    async def go(st: Any) -> None:
+        d = await control.deployment_action(st, ref, action)
+        typer.echo(f"{action}: {d.id}")
+
+    _control(go)
+
+
+@deploy_app.command("start")
+def deploy_start(dep: Annotated[str, typer.Argument(help="Deployment id or unique part")]) -> None:
+    """Start a (paper) deployment."""
+    _action(dep, "start")
+
+
+@deploy_app.command("pause")
+def deploy_pause(dep: Annotated[str, typer.Argument(help="Deployment id or unique part")]) -> None:
+    """Pause: no new entries; open positions keep their exits."""
+    _action(dep, "pause")
+
+
+@deploy_app.command("resume")
+def deploy_resume(dep: Annotated[str, typer.Argument(help="Deployment id or unique part")]) -> None:
+    _action(dep, "resume")
+
+
+@deploy_app.command("stop")
+def deploy_stop(dep: Annotated[str, typer.Argument(help="Deployment id or unique part")]) -> None:
+    """Stop: squares off open legs first, then stops."""
+    if not typer.confirm(f"Square off and stop {dep}?"):
+        raise typer.Exit(1)
+    _action(dep, "stop")
+
+
+@deploy_app.command("unhalt")
+def deploy_unhalt(dep: Annotated[str, typer.Argument(help="Deployment id or unique part")]) -> None:
+    """Un-halt a flat, halted deployment (refused while the kill switch is active)."""
+    _action(dep, "unhalt")
+
+
+@kill_app.command("now")
+def kill_now(
+    reason: Annotated[str, typer.Option(help="Why")] = "manual kill from the CLI",
+    scope: Annotated[str, typer.Option(help="account or a deployment id")] = "account",
+) -> None:
+    """Trigger the kill switch (typed confirmation)."""
+    from app import control
+
+    if typer.prompt("Type KILL to confirm") != "KILL":
+        raise typer.Exit(1)
+
+    async def go(st: Any) -> None:
+        out = await control.kill(st, reason, scope=scope)
+        if out.queued:
+            typer.secho("worker DOWN: kill stored, it will start killed", fg=typer.colors.YELLOW)
+        else:
+            typer.secho(f"kill switch triggered ({scope})", fg=typer.colors.RED)
+
+    _control(go)
+
+
+@kill_app.command("reset")
+def kill_reset(
+    reason: Annotated[str, typer.Option(help="Why")] = "manual reset from the CLI",
+    scope: Annotated[str, typer.Option(help="account or a deployment id")] = "account",
+) -> None:
+    """Reset the kill switch (typed confirmation). Halted deployments stay halted."""
+    from app import control
+
+    if typer.prompt("Type RESET to confirm") != "RESET":
+        raise typer.Exit(1)
+
+    async def go(st: Any) -> None:
+        done = await control.kill_reset(st, reason, scope=scope)
+        typer.echo("reset" if done else "nothing to reset")
+
+    _control(go)
+
+
+@app.command("reconcile")
+def reconcile() -> None:
+    """Ask the worker to reconcile orders/positions now (never places orders)."""
+    from app import control
+
+    async def go(st: Any) -> None:
+        r = await control.reconcile(st)
+        typer.echo("clean" if r["clean"] else "ISSUES:")
+        for i in r["issues"]:
+            typer.secho(f"  {i}", fg=typer.colors.YELLOW)
+
+    _control(go)
+
+
+@alerts_app.command("list")
+def alerts_list(
+    limit: Annotated[int, typer.Option(help="How many")] = 30,
+    category: Annotated[
+        str | None, typer.Option(help="critical|fill|exit|deployment|report|info")
+    ] = None,
+) -> None:
+    from app.notify.store import AlertStore
+
+    async def go(c: Container) -> None:
+        for a in reversed(await AlertStore(c.sessions).recent(limit, category=category)):
+            sent = "sent" if a.sent_at else ("FAILED" if a.send_error else "stored")
+            typer.echo(f"{_fmt_dt(a.at)}  {a.level:<8} {a.category:<10} {sent:<6} {a.title}")
+
+    _run(go, log_level="WARNING")
+
+
+@alerts_app.command("test")
+def alerts_test() -> None:
+    """Queue a test alert (stored, and sent to Telegram if the notifier runs with a bot)."""
+    from app.notify.outbox import Outbox
+
+    async def go(c: Container) -> None:
+        await Outbox(c.redis).alert("info", "Test message from the IndAlgo CLI ✅")
+        typer.echo("queued")
+
+    _run(go, log_level="WARNING")
+
+
+@telegram_app.command("setup")
+def telegram_setup(
+    env_file: Annotated[str, typer.Option(help="The .env to update")] = "../.env",
+) -> None:
+    """Store the bot token (hidden input, never printed) and allowed chat ids in .env."""
+    token = typer.prompt("Bot token from @BotFather", hide_input=True).strip()
+    if ":" not in token:
+        typer.secho("that doesn't look like a bot token (123456:ABC…)", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    chats = typer.prompt("Allowed chat ids (comma-separated; blank = set later)", default="")
+    values = {"TELEGRAM_BOT_TOKEN": token}
+    if chats.strip():
+        values["TELEGRAM_ALLOWED_CHAT_IDS"] = chats.replace(" ", "")
+    _update_env(Path(env_file), values)
+    typer.echo(f"updated {', '.join(values)} in {env_file} (restart the notifier to apply)")
+
+
+@telegram_app.command("whoami")
+def telegram_whoami() -> None:
+    """List chats that recently messaged the bot, to find your chat id. Stop the notifier first
+    (Telegram allows one poller). Send any message to the bot, then run this."""
+    import httpx
+
+    token = get_settings().telegram_bot_token.get_secret_value()
+    if not token:
+        typer.secho(
+            "TELEGRAM_BOT_TOKEN is empty: run `indalgo telegram setup`", fg=typer.colors.RED
+        )
+        raise typer.Exit(1)
+    try:
+        r = httpx.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=15)
+        data = r.json()
+    except Exception as e:  # never echo the URL: it carries the token
+        typer.secho(f"request failed: {type(e).__name__}", fg=typer.colors.RED)
+        raise typer.Exit(2) from e
+    if not data.get("ok"):
+        typer.secho(f"Telegram said: {data.get('description', 'error')}", fg=typer.colors.RED)
+        raise typer.Exit(2)
+    seen: dict[int, str] = {}
+    for u in data.get("result", []):
+        chat = (u.get("message") or u.get("edited_message") or {}).get("chat") or {}
+        if "id" in chat:
+            who = chat.get("username") or chat.get("title") or chat.get("first_name") or ""
+            seen[int(chat["id"])] = f"{chat.get('type', '?')} {who}"
+    if not seen:
+        typer.echo("no messages yet: send /start to your bot, then run this again")
+    for cid, who in seen.items():
+        typer.echo(f"{cid}  {who}")
+
+
+@mcp_app.command("key")
+def mcp_key(
+    env_file: Annotated[str, typer.Option(help="The .env to update")] = "../.env",
+    rotate: Annotated[bool, typer.Option(help="Replace an existing key")] = False,
+) -> None:
+    """Create MCP_API_KEY in .env (not printed; read it from .env when adding the server)."""
+    import secrets
+
+    path = Path(env_file)
+    if _read_env(path).get("MCP_API_KEY", "").strip() and not rotate:
+        typer.echo("MCP_API_KEY already set (use --rotate to replace it)")
+        return
+    _update_env(path, {"MCP_API_KEY": secrets.token_urlsafe(32)})
+    typer.echo(f"MCP_API_KEY written to {path} (restart the API to apply)")
 
 
 if __name__ == "__main__":

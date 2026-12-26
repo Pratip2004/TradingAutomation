@@ -3,7 +3,6 @@ stub worker answering the command channel. Never touches the broker."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 import time
@@ -14,52 +13,15 @@ import httpx
 import pytest
 import redis as redis_sync
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
 from redis.asyncio import Redis
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.deps import ApiState
-from app.api.security import CSRF_COOKIE, CSRF_HEADER, hash_password
-from app.config import Settings, get_settings
+from app.api.security import CSRF_COOKIE, CSRF_HEADER
 from app.core.clock import SystemClock
 from app.main import create_app
 from app.strategy.templates import TEMPLATES
-from app.trading.bus import HEARTBEAT_KEY, STATE_KEY, CommandServer
-
-PASSWORD = "correct horse battery"
-
-
-def _redis_url() -> str:
-    base = get_settings().redis_url.rsplit("/", 1)[0]
-    return f"{base}/14"
-
-
-def _settings() -> Settings:
-    s = get_settings().model_copy()
-    s.admin_username = "pratip"
-    s.admin_password_hash = SecretStr(hash_password(PASSWORD))
-    s.jwt_secret = SecretStr("x" * 48)
-    s.app_env = "test"
-    return s
-
-
-@pytest.fixture
-async def redis() -> AsyncIterator[Redis]:
-    r: Redis = Redis.from_url(_redis_url(), decode_responses=True)
-    try:
-        await r.ping()
-    except Exception as e:
-        pytest.skip(f"redis unavailable: {e}")
-    await r.flushdb()
-    yield r
-    await r.flushdb()
-    await r.aclose()
-
-
-@pytest.fixture
-def state(sessions: async_sessionmaker[AsyncSession], redis: Redis) -> ApiState:
-    return ApiState.build(settings=_settings(), clock=SystemClock(), sessions=sessions,
-                          redis=redis, client=None, tokens=None)  # fmt: skip
+from app.trading.bus import STATE_KEY
+from tests.integration.conftest import PASSWORD, redis_url
 
 
 @pytest.fixture
@@ -153,31 +115,6 @@ async def test_builder_pickers(api: httpx.AsyncClient) -> None:
 # ---------------------------------------------------------------- deployments + worker
 
 
-@pytest.fixture
-async def worker(redis: Redis) -> AsyncIterator[list[tuple[str, dict[str, Any]]]]:
-    """A stub worker: records commands, answers them, keeps a heartbeat and a state snapshot."""
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def handler(name: str) -> Any:
-        async def run(args: dict[str, Any]) -> Any:
-            calls.append((name, args))
-            if name == "kill":
-                return {"scope": args["scope"], "activated": True}
-            if name == "token.regenerate":
-                return {"started": True, "finished": False}
-            return {"ok": True}
-
-        return run
-
-    names = ["token.regenerate", "deployment.start", "deployment.pause", "deployment.stop", "kill", "kill.reset",
-             "limits.reload"]  # fmt: skip
-    srv = CommandServer(redis, {n: handler(n) for n in names})
-    await redis.set(HEARTBEAT_KEY, "now", ex=60)
-    task = asyncio.create_task(srv.run())
-    yield calls
-    task.cancel()
-
-
 async def test_deployments(api: httpx.AsyncClient, worker: list[Any], redis: Redis) -> None:
     await login(api)
     sid = (await api.post("/api/strategies", json={"spec": straddle()})).json()["id"]
@@ -258,7 +195,7 @@ async def test_reads_on_empty_book(api: httpx.AsyncClient) -> None:
 
 @pytest.fixture
 def sync_redis(redis: Redis) -> Iterator[redis_sync.Redis]:
-    r = redis_sync.Redis.from_url(_redis_url())
+    r = redis_sync.Redis.from_url(redis_url())
     yield r
     r.close()
 
@@ -267,7 +204,7 @@ def test_stream_requires_login_and_relays(state: ApiState, sync_redis: redis_syn
     state.settings.app_env = "local"  # plain-http cookies, as on localhost
     # TestClient runs the app on its own event loop: give it a Redis client not bound to ours
     fresh = ApiState.build(settings=state.settings, clock=SystemClock(), sessions=state.sessions,
-                           redis=Redis.from_url(_redis_url(), decode_responses=True),
+                           redis=Redis.from_url(redis_url(), decode_responses=True),
                            client=None, tokens=None)  # fmt: skip
     app = create_app(state.settings, state=fresh)
     with TestClient(app) as client:

@@ -256,3 +256,49 @@ to paper, watch it live on the dashboard, then kill from the UI.
 - Static-IP verification is Phase 8. The holiday editor and charges table are a later phase.
 - Swing holding and `prev_day` / `next_day_time` entries are kept in the spec but can't be edited
   (intraday only). Per-DTE exit overrides are kept and edited only through the JSON.
+
+## Phase 6: Notifications & control surfaces (2026-12-21)
+
+**Decisions** (with the user): a separate notifier process; MCP over HTTP on the API behind a key;
+alerts persisted; every fill, SL/target hit, pre-market/EOD report and deployment state change is
+sent.
+
+**Built**
+- **Outbox**: the worker pushes alert, order, trade, deployment-state, kill, feed-status and report
+  events to the Redis list `queue:notify` (capped at 10,000). Token alerts use it too. A Telegram
+  outage never blocks trading.
+- **Notifier** (`uv run python -m app.notifier`): BLPOP → format → store in `alerts` → send to
+  Telegram if the category is enabled. A failed store puts the item back; a failed send is recorded
+  as `send_error`. Heartbeat `notifier:heartbeat`.
+- **Runtime trade events**: exit triggered (combined/leg stop, target, trail, signal, time, kill),
+  trade closed (gross/net and the day's realised P&L), phase changes (entry filled, DONE, PAUSED,
+  HALTED).
+- **Engine reconcile** every 60 s and on command; it alerts only when the mismatch set changes.
+- **Scheduled reports** (Mon–Fri IST): pre-market at 08:45 (token, read-only funds call, feed,
+  kill), NSE close at 15:35, EOD at 23:59.
+- **Telegram commands** (allowed chats only): `/status /pnl /positions /orders /deployments /pause
+  /resume /kill [all|id] /squareoff id /confirm code /token`. Kill and square-off need a
+  single-use 6-character code bound to the chat, valid for 60 s.
+- **MCP** (FastMCP, `/mcp/` on the API, `Authorization: Bearer <MCP_API_KEY>`; it returns 503 if no
+  key is set and 401 for a wrong key):
+  - read tools: status, positions, orders, P&L, alerts, strategies, option chain, quotes, candles;
+  - write tools: validate, create version, start a **paper** deployment, pause, and kill (needs
+    `confirm="KILL"`).
+  - No tool can start a live deployment or place an order.
+- **Shared control layer** `app/control.py`, used by Telegram, MCP and the CLI.
+- **CLI**: `deploy list|start|pause|resume|stop|unhalt`, `kill now|reset`, `reconcile`,
+  `alerts list|test`, `telegram setup|whoami`, `mcp key [--rotate]`.
+- **Web**:
+  - Settings has a "Telegram & MCP" section (notifier and bot status, queue, muted categories, MCP
+    URL, test alert).
+  - Logs shows stored alerts (category filter, delivery status), kill events and live order events.
+
+**Tests:**
+- backend: 652 passing, including `test_notify.py`, `test_mcp.py`, `test_notify_format.py` and
+  `test_reports.py`, plus engine trade-event assertions;
+- web: 54 passing.
+
+**Acceptance (needs the user):**
+1. Create the bot and run `indalgo telegram setup` / `whoami`.
+2. Run `indalgo mcp key` and add the server to Claude.
+3. Run a paper day controlled from Telegram during market hours.

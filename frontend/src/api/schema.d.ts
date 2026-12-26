@@ -648,6 +648,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Alerts */
+        get: operations["alerts_api_alerts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notify Status */
+        get: operations["notify_status_api_notify_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/notify/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Notify Test
+         * @description Queue an info alert: it lands in the alerts table and, with Telegram set up, your chat.
+         */
+        post: operations["notify_test_api_notify_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -669,6 +723,30 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertOut */
+        AlertOut: {
+            /** Id */
+            id: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Level */
+            level: string;
+            /** Category */
+            category: string;
+            /** Title */
+            title: string;
+            /** Message */
+            message: string;
+            /** Deployment Id */
+            deployment_id: string | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Send Error */
+            send_error: string | null;
+        };
         /** BrokerStatus */
         BrokerStatus: {
             token: components["schemas"]["TokenOut"] | null;
@@ -1059,6 +1137,30 @@ export interface components {
             live_trading_enabled: boolean;
             /** App Env */
             app_env: string;
+        };
+        /** NotifyStatus */
+        NotifyStatus: {
+            /** Notifier Up */
+            notifier_up: boolean;
+            /** Telegram Active */
+            telegram_active: boolean;
+            /** Telegram Configured */
+            telegram_configured: boolean;
+            /** Chat Count */
+            chat_count: number;
+            /** Queue Length */
+            queue_length: number;
+            /** Categories */
+            categories: {
+                [key: string]: boolean;
+            };
+            /** Mcp Enabled */
+            mcp_enabled: boolean;
+            /**
+             * Mcp Path
+             * @default /mcp/
+             */
+            mcp_path: string;
         };
         /** OptionChainOut */
         OptionChainOut: {
@@ -2526,6 +2628,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    alerts_api_alerts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                category?: string | null;
+                before_id?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    notify_status_api_notify_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotifyStatus"];
+                };
+            };
+        };
+    };
+    notify_test_api_notify_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
                 };
             };
         };

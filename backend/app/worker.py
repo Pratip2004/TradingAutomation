@@ -20,6 +20,7 @@ from app.marketdata.history import CandleStore
 from app.marketdata.service import MarketDataService, parse_watchlist
 from app.marketdata.ticks import FeedMode
 from app.scheduler.jobs import build_scheduler, job_instruments, job_token
+from app.scheduler.reports import add_report_jobs
 from app.trading.wiring import EngineRunner, build_engine
 
 log = get_logger(__name__)
@@ -87,6 +88,7 @@ async def run() -> None:
             c.redis,
             extra={"token.regenerate": token_regenerate_handler(c.tokens)},
         )
+        add_report_jobs(sched, c, runner, md)
         engine_task = asyncio.create_task(runner.run(), name="engine")
         log.info("worker_ready", watchlist=[r.ws for r in watch])
         done, _ = await asyncio.wait(

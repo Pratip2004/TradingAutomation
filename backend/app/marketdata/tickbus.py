@@ -17,6 +17,7 @@ from redis.asyncio import Redis
 from app.core.logging import get_logger
 from app.instruments.ids import ScripRef
 from app.marketdata.ticks import Tick
+from app.notify.outbox import Outbox
 
 log = get_logger(__name__)
 
@@ -113,6 +114,7 @@ class RedisPublisher:
             raw = json.dumps(payload, default=str)
             if channel == CHANNEL_FEED_STATUS:  # the API reads the latest status
                 await self._redis.set(REDIS_FEED_STATUS_KEY, raw, ex=120)
+                await Outbox(self._redis).push("feed_status", payload)  # notifier: stale/recovered
             await self._redis.publish(channel, raw)
         except Exception as e:
             log.warning("redis_event_publish_failed", channel=channel, error=str(e))

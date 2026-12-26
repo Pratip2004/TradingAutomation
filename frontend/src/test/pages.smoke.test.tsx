@@ -36,6 +36,8 @@ const FIXTURES: Record<string, unknown> = {
   "/api/risk/kill/events": [{ scope: "account", active: true, reason: "test kill", source: "ui", policy: "square_off_all", at: "2026-12-20T05:00:00Z" }],
   "/api/state": { worker_up: false, heartbeat: null, engine: null },
   "/api/broker/status": { token: { has_token: true, valid: true, expires_at: "2026-12-22T01:30:00Z", generated_at: "2026-12-21T01:35:00Z", seconds_left: 3600 }, worker_up: true, worker_heartbeat: "2026-12-21T06:00:00Z", feed: { state: "connected" }, live_trading_enabled: false, whitelisted_ip: null },
+  "/api/alerts": [{ id: 7, at: "2026-12-21T04:00:00Z", level: "info", category: "fill", title: "Filled", message: "BUY NIFTY 24000 CE · 75 @ ₹120.50", deployment_id: null, sent_at: "2026-12-21T04:00:01Z", send_error: null }],
+  "/api/notify/status": { notifier_up: true, telegram_active: false, telegram_configured: false, chat_count: 0, queue_length: 0, categories: { critical: true, fill: true, exit: true, deployment: true, report: false }, mcp_enabled: true, mcp_path: "/mcp/" },
   "/api/auth/me": { username: "admin", live_trading_enabled: false, app_env: "local" },
   "/api/market/status": [{ exchange: "NSE", state: "closed", label: "Closed", opens_at: null, closes_at: null }],
 };
@@ -77,11 +79,13 @@ describe("page smoke", () => {
     wrap(<SettingsPage />);
     expect(await screen.findByText("valid")).toBeInTheDocument();
     expect(screen.getByText("Regenerate token")).toBeInTheDocument();
+    expect(await screen.findByText("not configured")).toBeInTheDocument();
+    expect(screen.getByText("report (muted)")).toBeInTheDocument();
   });
 
-  it("logs page lists kill events", async () => {
+  it("logs page lists stored alerts", async () => {
     wrap(<LogsPage />);
-    expect(await screen.findByText("test kill")).toBeInTheDocument();
+    expect(await screen.findByText(/BUY NIFTY 24000 CE/)).toBeInTheDocument();
   });
 });
 

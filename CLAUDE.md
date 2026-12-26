@@ -599,6 +599,7 @@ cd backend && uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload --port 8001   # 8000 = backtesting engine
 uv run python -m app.worker
+uv run python -m app.notifier                      # Telegram + alert store (Phase 6)
 uv run indalgo token status
 uv run pytest -q && uv run ruff check . && uv run mypy app
 

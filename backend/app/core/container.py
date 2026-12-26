@@ -21,6 +21,7 @@ from app.broker.indstocks.token_store import (
 from app.config import Settings
 from app.core.crypto import SecretCipher
 from app.db.session import make_engine, make_sessionmaker
+from app.notify.outbox import Outbox
 
 
 @dataclass
@@ -50,6 +51,7 @@ async def build_container(settings: Settings) -> AsyncIterator[Container]:
         token_url=settings.indstocks_token_url,
         store=store,
         http=http,
+        alert=Outbox(redis).alert,  # token failures reach the UI and Telegram
     )
     client = IndstocksClient(
         base_url=settings.indstocks_base_url,

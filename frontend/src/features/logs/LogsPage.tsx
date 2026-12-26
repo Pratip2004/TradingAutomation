@@ -1,16 +1,18 @@
-import { Alert, Table, Tabs, Tag, Typography } from "antd";
+import { Alert, Segmented, Table, Tabs, Tag, Tooltip, Typography } from "antd";
+import { useState } from "react";
 
 import type { S } from "@/api/client";
-import { useKillEvents } from "@/api/hooks";
+import { useAlerts, useKillEvents } from "@/api/hooks";
 import { Mono } from "@/components/shared/Mono";
 import { PageTitle } from "@/components/shared/PageTitle";
 import { OrderStatusTag, SideTag } from "@/components/shared/StatusTag";
 import { formatDateTime, formatPrice, formatTime } from "@/lib/format";
-import { useLive, type AlertEvent, type OrderEvent } from "@/lib/live";
+import { useLive, type OrderEvent } from "@/lib/live";
 
 const { Text } = Typography;
 
 const LEVEL_COLOR: Record<string, string> = { critical: "red", error: "red", warning: "gold", info: "blue" };
+const CATEGORIES = ["all", "critical", "fill", "exit", "deployment", "report", "info"] as const;
 
 // ---------------------------------------------------------------- tabs
 
@@ -35,21 +37,46 @@ function KillTab() {
   );
 }
 
+function Delivery({ a }: { a: S["AlertOut"] }) {
+  if (a.sent_at) return <Tooltip title={`Sent ${formatDateTime(a.sent_at)}`}><Tag color="green">sent</Tag></Tooltip>;
+  if (a.send_error) return <Tooltip title={a.send_error}><Tag color="red">failed</Tag></Tooltip>;
+  return <Tooltip title="Stored only: Telegram is off, or this category is muted"><Tag>stored</Tag></Tooltip>;
+}
+
 function AlertsTab() {
-  const alerts = useLive((s) => s.alerts);
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("all");
+  const alerts = useAlerts(category === "all" ? undefined : category);
   return (
-    <Table<AlertEvent>
-      size="small"
-      rowKey={(r) => `${r.at}-${r.level}-${r.message}`}
-      dataSource={alerts}
-      pagination={{ pageSize: 20, hideOnSinglePage: true }}
-      locale={{ emptyText: "No alerts since this page was opened" }}
-      columns={[
-        { title: "When", dataIndex: "at", width: 170, render: (v: string) => formatDateTime(v) },
-        { title: "Level", dataIndex: "level", width: 100, render: (v: string) => <Tag color={LEVEL_COLOR[v]}>{v}</Tag> },
-        { title: "Message", dataIndex: "message" },
-      ]}
-    />
+    <div className="space-y-3">
+      <Segmented size="small" value={category} options={[...CATEGORIES]} onChange={(v) => setCategory(v as (typeof CATEGORIES)[number])} />
+      <Table<S["AlertOut"]>
+        size="small"
+        rowKey="id"
+        loading={alerts.isLoading}
+        dataSource={alerts.data ?? []}
+        pagination={{ pageSize: 25, hideOnSinglePage: true }}
+        locale={{ emptyText: "No alerts yet" }}
+        columns={[
+          { title: "When", dataIndex: "at", width: 170, render: (v: string) => formatDateTime(v) },
+          { title: "Level", dataIndex: "level", width: 90, render: (v: string) => <Tag color={LEVEL_COLOR[v]}>{v}</Tag> },
+          { title: "Category", dataIndex: "category", width: 110 },
+          {
+            title: "Alert",
+            render: (_, a) => (
+              <div>
+                <Text className="text-[13px] block">{a.title}</Text>
+                {a.message && (
+                  <Text type="secondary" className="text-xs whitespace-pre-line">
+                    {a.message}
+                  </Text>
+                )}
+              </div>
+            ),
+          },
+          { title: "Telegram", width: 90, render: (_, a) => <Delivery a={a} /> },
+        ]}
+      />
+    </div>
   );
 }
 
@@ -83,18 +110,18 @@ function OrdersTab() {
 export default function LogsPage() {
   return (
     <div style={{ padding: 24 }}>
-      <PageTitle title="Logs & audit" subtitle="Kill-switch history is stored; alerts and order events stream live into this browser session." />
+      <PageTitle title="Logs & audit" subtitle="Stored alerts and kill-switch history; order events stream live into this session." />
       <Alert
         type="info"
         showIcon
         className="mb-4"
-        message="Stored alert history arrives with Telegram in Phase 6, and the broker audit trail (every live order request/response) with live enablement in Phase 8. The full order history is on Orders & trades."
+        message="The broker audit trail (every live order request and response) arrives with live enablement in Phase 8. The full order history is on Orders & trades."
       />
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm px-6 pb-4">
         <Tabs
           items={[
+            { key: "alerts", label: "Alerts", children: <AlertsTab /> },
             { key: "kill", label: "Kill events", children: <KillTab /> },
-            { key: "alerts", label: "Alerts (live)", children: <AlertsTab /> },
             { key: "orders", label: "Order events (live)", children: <OrdersTab /> },
           ]}
         />

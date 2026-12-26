@@ -261,3 +261,29 @@ export function useRegenerateToken() {
     onSettled: () => qc.invalidateQueries({ queryKey: ["broker-status"] }),
   });
 }
+
+// ---------------------------------------------------------------- notifications (Phase 6)
+
+export const useAlerts = (category?: string) =>
+  useQuery({
+    queryKey: ["alerts", category],
+    queryFn: () => api<S["AlertOut"][]>("/api/alerts", { query: { category, limit: 500 } }),
+    refetchInterval: 15_000,
+  });
+
+export const useNotifyStatus = () =>
+  useQuery({
+    queryKey: ["notify-status"],
+    queryFn: () => api<S["NotifyStatus"]>("/api/notify/status"),
+    refetchInterval: 30_000,
+  });
+
+export function useNotifyTest() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<{ queued: boolean }>("/api/notify/test", { method: "POST" }),
+    onSettled: () => {
+      setTimeout(() => void qc.invalidateQueries({ queryKey: ["alerts"] }), 2000);
+    },
+  });
+}
